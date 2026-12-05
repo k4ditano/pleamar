@@ -431,7 +431,7 @@ impl<'a> Compiler<'a> {
             pending_zooms: _, pending_margins: _, pending_keyboards: _, pending_rates: _, pending_anchors: _, pending_screens: _, files: _, strict_files: _,
             libraries: _, brought_scenes: _, event_fields: _, dirs: _, boundary_of: _, permissions_of: _, pass, next_origin, values: _, ambiguous: _,
             instance_children: _, from_library: _, unrequested: _, unwatched, hiding_noted: _, extra_noted: _, in_letters, in_cursor, translations: _,
-            untranslated: _, props: _, facts: _, signals: _, texts: _, images: _, figures: _, shaders: _, models: _, measurements: _, gestures: _, zones: _,
+            untranslated: _, props: _, facts: _, signals: _, texts: _, images: _, figures: _, shaders: _, models: _, measurements: _, gestures: _, zones: _, zones_twice: _,
             lets: _, let_lines: _, scene_let_lines: _, twice_noted: _, loose_lets: _, groups: _, colors: _, springs: _, candidates: _, zparents, next_zparent: _,
             zblock, rules: _, errors: _, declared: _, noting: _, scratch: _, resolved_name: _, symbols, used: _, current_class, scopes, components: _, copies: _,
             let_props: _, copy_props: _, later_copy, twins: _, bound: _, bound_twins: _, effects_depth, in_slot, last_size, imposed_measure, pending_keyboard: _, prop_sites: _, under,

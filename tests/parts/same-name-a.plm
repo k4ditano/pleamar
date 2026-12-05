@@ -1,0 +1,5 @@
+part SameNameA {
+    box { from: 10, 10; size: 60, 60; color: if(a > 0 and ax > 0, #0000ff, #ff0000) }
+    zone box openb { from: 10, 10; size: 60, 60 }
+    on press openb { ax = pointer.x; a = a + 1 }
+}

@@ -1,0 +1,14 @@
+// expect: ok
+language 0.14
+// Two parts, each with a zone called `openb` and its own `on press openb` (ola's chat row: the
+// turn card's "open" and a piece card's "Open"). Both rules went to the last `openb`, so the
+// first part's button did nothing. Each rule takes the zone written in its own file.
+scene ZoneSameName {
+    surface { size: 200, 100 }
+    fact a = 0
+    fact b = 0
+    fact ax = 0
+    box { from: 0, 0; size: 200, 100; color: #202020 }
+    include "parts/same-name-a.plm"
+    include "parts/same-name-b.plm"
+}

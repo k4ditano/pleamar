@@ -635,6 +635,10 @@ struct Compiler<'a> {
     measurements: JMap<String, (PropId, PropId), 9>,
     gestures: JMap<String, GestureId, 10>,
     zones: JMap<String, ZoneId, 11>,
+    /// Zones that came out with the same name as one before them, in the same copy (two parts
+    /// of a row, each with its `zone box openb`): by the zone the name ends up meaning, each
+    /// of them with the file it was written in. A rule takes the one of its own file.
+    zones_twice: HashMap<u32, Vec<(usize, ZoneId)>>,
     lets: JMap<String, Expr, 12>,
     /// On which line each loose `let` was declared: so as not to let another one, further
     /// down, change its meaning without saying anything.
@@ -815,7 +819,7 @@ pub fn compile<'a>(tree: &'a [Entry], files: &'a [String], dirs: &'a [std::path:
         generated: &generated,
         translations: Vec::new(), untranslated: Default::default(),
         props: Default::default(), facts: Default::default(), signals: Default::default(), texts: Default::default(), images: Default::default(), figures: Default::default(), shaders: Default::default(), models: Default::default(),
-        measurements: Default::default(), gestures: Default::default(), zones: Default::default(), lets: Default::default(), let_lines: Default::default(), scene_let_lines: Default::default(), twice_noted: Default::default(), auto_window: None, last_alpha: std::cell::RefCell::new(Expr::K(1.0)), color_alpha: Default::default(), loose_lets: Default::default(), groups: Vec::new(), colors: Default::default(),
+        measurements: Default::default(), gestures: Default::default(), zones: Default::default(), zones_twice: Default::default(), lets: Default::default(), let_lines: Default::default(), scene_let_lines: Default::default(), twice_noted: Default::default(), auto_window: None, last_alpha: std::cell::RefCell::new(Expr::K(1.0)), color_alpha: Default::default(), loose_lets: Default::default(), groups: Vec::new(), colors: Default::default(),
         springs: vocab::SPRINGS.iter().map(|n| ((*n).to_owned(), match *n {
             "lively" => Spring::LIVELY,
             "calm" => Spring::CALM,
@@ -2378,9 +2382,12 @@ impl<'a> Compiler<'a> {
         Ok(v)
     }
     fn zone(&self, c: &mut Cur) -> R<ZoneId> {
+        let written = c.tokens.get(c.i).map_or(0, |t| t.line) / super::PER_FILE;
         let n = self.global(&c.id("the name of a shape or a zone")?);
         match self.zone_named(&n) {
             Some(z) => {
+                // Two zones of that name in this copy: the one written in the rule's own file.
+                let z = self.zones_twice.get(&z.0).and_then(|were| were.iter().rev().find(|(file, _)| *file == written)).map_or(z, |(_, own)| *own);
                 if !self.page_names.is_empty() {
                     self.reach(&n, &n);
                 }
@@ -10096,6 +10103,26 @@ impl<'a> Compiler<'a> {
                 self.e.zones[z.0 as usize].handle = k.handle;
                 self.e.zones[z.0 as usize].yields = k.yields;
                 self.e.zones[z.0 as usize].line = k.line;
+                // A zone of that name already in this copy (another part of the same row):
+                // the name means the last one, as before, and a rule written in a file that
+                // has its own takes its own (`zone`). ola's turn card's `openb`, in a row that
+                // also holds a piece's `openb`, never ran its rule: it went to the piece's.
+                if let Some(&before) = self.zones.get(&k.name) {
+                    let first = self.e.zones[before.0 as usize].line;
+                    let mut were = self.zones_twice.remove(&before.0).unwrap_or_else(|| vec![(first / super::PER_FILE, before)]);
+                    were.push((k.line / super::PER_FILE, z));
+                    self.zones_twice.insert(z.0, were);
+                    let bare = k.name.split('#').next().unwrap_or(&k.name).to_owned();
+                    // Said only across files: twice in one file is written so on purpose (ola's
+                    // two fields of a key, one hidden and one shown, on the same text).
+                    if first / super::PER_FILE != k.line / super::PER_FILE && self.twice_noted.borrow_mut().insert(format!("zone {first} {}", k.line)) {
+                        eprintln!(
+                            "note   · {}: there is already a zone called '{bare}' here, at {}: a rule takes the one written in its own file, but `{bare}.hover`, `{bare}.pressed` and an agent's press name only one of them. Give one of them another name",
+                            super::location(self.files, k.line),
+                            super::location(self.files, first)
+                        );
+                    }
+                }
                 self.zones.insert(k.name, z);
             }
         }

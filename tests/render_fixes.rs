@@ -1,4 +1,4 @@
-//! Three things found building ola, filmed (`--film`) from their scenes in `tests/`:
+//! Four things found building ola, filmed (`--film`) from their scenes in `tests/`:
 //!
 //! - `many-texts.plm`: six hundred texts in sight, then all of them changed. The texts laid out
 //!   were kept up to 512 and then thrown away whole, so past that the window drew most of them
@@ -6,6 +6,8 @@
 //! - `border-zero.plm`: `border: 0` on a layout painted it whole in the border's colour.
 //! - `z-after-higher.plm`: a card with `z: 7` written after a `z: 9` and right after a catch over
 //!   the whole window (no `z:`) was drawn, and pressed, under the catch.
+//! - `zone-same-name.plm`: two parts each with a zone `openb` and its own press rule; both rules
+//!   went to the second part's zone, and the first part's button did nothing (ola's turn card).
 //!
 //! Without a card to paint with, each says so and passes:
 //! `cargo test --release --test render_fixes -- --ignored`.
@@ -114,4 +116,22 @@ fn a_group_with_z_takes_the_press_over_a_catch_written_before_it() {
     assert_eq!(at(last, 300.0, 70.0, 60.0), [0, 0, 255], "the card was pressed");
     assert_eq!(at(last, 300.0, 10.0, 10.0), [0, 0, 0], "the catch under it was not");
     assert_eq!(at(last, 300.0, 270.0, 170.0), [0, 255, 0], "the `z: 9` group is drawn, over the card's place");
+}
+
+#[test]
+#[ignore = "films with a graphics card; run with --ignored"]
+fn a_rule_takes_the_zone_of_its_own_part_when_two_share_a_name() {
+    if !has_card() {
+        eprintln!("no graphics card: not filmed");
+        return;
+    }
+    let frames = film("zone-same-name", "1.2", Some("40,40@200 click@300 140,40@600 click@700"));
+    // At 0.5 s the first button is pressed and the second not yet: before, the first did
+    // nothing and the second ran both rules.
+    let between = &frames[5];
+    assert_eq!(at(between, 200.0, 40.0, 60.0), [0, 0, 255], "the first part's rule ran on its own button");
+    assert_eq!(at(between, 200.0, 140.0, 60.0), [255, 0, 0], "and not the second part's");
+    let last = frames.last().expect("frames");
+    assert_eq!(at(last, 200.0, 40.0, 60.0), [0, 0, 255]);
+    assert_eq!(at(last, 200.0, 140.0, 60.0), [0, 255, 0], "the second part's rule ran on its own button");
 }
