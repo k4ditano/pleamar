@@ -8672,6 +8672,13 @@ impl<'a> Compiler<'a> {
 
         if let (Some(k), Some((w, color, alpha))) = (border_slot, border) {
             let rect = Shape::Rect { center: (size.0.clone() * 0.5, size.1.clone() * 0.5), half_size: (size.0.clone() * 0.5, size.1.clone() * 0.5), radius: corner.clone() };
+            // A stroke of 0 is the whole shape filled (`FlatShape::stroke`): `border: 0, #fff` painted
+            // the layout white. A border of 0 (or less) is no border.
+            let alpha = match &w {
+                Expr::K(v) if *v > 0.0 => alpha,
+                Expr::K(_) => Expr::K(0.0),
+                _ => alpha * w.clone().gt(0.0),
+            };
             self.e.instrs[k] = Instr::Solid { shape: rect.stroke(w), color: Box::new(color), alpha, glass_spec: None };
         }
         if let (Some(k), Some(color)) = (background_slot, fill) {

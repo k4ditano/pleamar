@@ -1,0 +1,15 @@
+// expect: ok
+language 0.14
+// `border: 0` on a layout is no border: it painted the whole layout in the border's colour
+// (a stroke of 0 is a filled shape). Over a dark ground, only the red box is seen.
+scene BorderZero {
+    surface { size: 200, 100 }
+    fact w = 0
+    box { from: 0, 0; size: 200, 100; color: #202020 }
+    row { at: 10, 10; padding: 10; border: 0, #ffffff
+        box { size: 20, 20; color: #ff0000 }
+    }
+    column { at: 100, 10; padding: 10; border: w, #ffffff
+        box { size: 20, 20; color: #ff0000 }
+    }
+}
