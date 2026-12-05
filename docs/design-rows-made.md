@@ -9,7 +9,7 @@
 - Facts and texts are the model's, every record of them, as before: the logic, a service or `--say` write any record and see no change. Only what the `for` draws for a row (its instructions, properties, zones, rules, behaviours) waits for the list to reach it.
 - `PLEAMAR_ROWS=all` makes every row (the scene as before, byte for byte: `examples/scene-fingerprint.rs` with it gives the old hash); `PLEAMAR_ROWS=N` makes N at first. `--check` says which lists were cut: `rows · made at first, more as the list grows …: said 48 of 160`.
 
-Not cut: a `for` that starts further on (`from`) or one in a window the layout works out (`view:` with no `key`): those are already a window over their list. A path's points, a model of 64 records or fewer. A list inside a record is cut since exp.68 (§6).
+Not cut: a `for` that starts further on (`from`): that is already a window over its list. A path's points, a model of 64 records or fewer. A list inside a record is cut since exp.68 (§6). A window the layout works out (`view:`, a `for` with no `key` and no `from`) is cut since 2026-12-05 (§7).
 
 ## 2. Why reading again, and not putting rows in
 
@@ -68,3 +68,9 @@ ola's `said` carries, in every message, `list pics max 3`, `list opts max 12`, `
 - `PLEAMAR_ROWS=all` makes every row of these too: the scene of exp.67.
 
 Measured on ola's scene (the app as installed, this machine): heap once read (`scene-memory`) 161.6 → 146.5 MB, instructions 329 582 → 305 006, properties 56 897 → 48 593, rules 7 911 → 6 759, zones 6 390 → 5 622; with `qr max 8` (refused by exp.67) 149.7 MB and 307 694 instructions. Checked: `scenes::from_file::tests::a_list_in_a_record_makes_its_first_rows_in_every_record_and_all_when_asked` (a chat with three lists in each record and a tree of depth 2: which lists are cut, the zones made, the facts and texts, and asked for all, the full scene), `…_past_its_rows_brings_the_scene_again_with_more` (record 5's list and a leaf's children past their rows: every record's grow, the tree's level whole), and a film, `tests/inner_rows_grow.rs` (a card with 2 options and one with 7: the seven drawn after the reading with more).
+
+## 7. A window the layout works out (2026-12-05)
+
+A `column`/`row` with `view:` and a `for` with no `key` and no `from` is a window the layout works out: its copies are the slice the logic sends from `name.first`. It was left whole, as "already a window", but its copies are as many as the model's `max`, and a copy past the slice's `count` is not there, as any row: ola's `model prows max 256` (a page's rows) made 256 copies of a row with nine zones and as many rules, for the dozen a page shows. Raising it from 64 to 256 added ~4 800 zones, ~4 800 rules and ~200 ms of reading.
+
+It is cut as a model's own list is (`rows_made`): the first 48 copies, and the scene read again with more when its `count` goes past them. What the window does with the model's `max` (how far `first` may go: `total - max`) is the model's, not the copies made, and stays. Measured on ola (`prows max 256`, `brows max 400`): 86 232 → 78 352 properties, 306 220 → 275 500 instructions, 18 807 → 13 527 rules, 16 965 → 11 685 zones, pass 2 ~1.8–2.0 s → ~1.25 s; with `max` 256 it is now smaller than it was with 64 (a model of 64 is never cut). `PLEAMAR_ROWS=all` and the 445 scenes of `tests/` and `examples/` give the same fingerprints. Checked: `scenes::from_file::tests::a_window_the_layout_works_out_makes_its_first_rows_and_grows`.

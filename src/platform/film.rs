@@ -62,6 +62,24 @@ enum Writer {
 
 static FILM: OnceLock<Mutex<Film>> = OnceLock::new();
 
+/// Why the film is given up from outside its rounds (the watchdog): read at the next round.
+static GIVE_UP: OnceLock<String> = OnceLock::new();
+/// When the last frame was written, in milliseconds of the system's clock since the film started.
+static WRITTEN_AT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WRITTEN_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When the film started, on the system's clock.
+static STARTED: OnceLock<std::time::Instant> = OnceLock::new();
+/// How long, on the system's clock, the film may go without a frame: before the first one (the scene is
+/// read and the card is made, ola's ~5 s) and between two. Its clock is virtual: it moves only when a
+/// frame is written, so a render that stopped making them —a card that never came, a frame never read
+/// back— went on round after round for ever, a core at work (a film of ola's, left by the hub that had
+/// started it: ~28 min). `PLEAMAR_FILM_PATIENCE=S` sets the second (the first is four times it).
+const FIRST_FRAME_PATIENCE: Duration = Duration::from_secs(120);
+const FRAME_PATIENCE: Duration = Duration::from_secs(30);
+/// And as a whole: this for the start, and this much for each frame it is to make.
+const WHOLE_START: Duration = Duration::from_secs(120);
+const WHOLE_PER_FRAME: Duration = Duration::from_secs(2);
+
 /// The scale the film paints at (`PLEAMAR_FILM_SCALE=1.25`): a monitor at 125 %, its surfaces
 /// that many real pixels per logical one, as a fractional scale paints them. 1 if not said.
 pub fn scale() -> f32 {
@@ -85,9 +103,72 @@ pub fn start(out: &str, fps: u32, script: Option<&str>, seconds: Option<f64>) ->
         None => steps.last().map_or(Duration::from_secs(5), |s| s.0 + Duration::from_secs(1)),
     };
     let film = Film { out: PathBuf::from(out), fps: fps.clamp(1, 240), script: steps, until, sheets: Vec::new(), canvas: None, writer: None, written: 0, caps: Vec::new(), rings: Vec::new(), pointer: None, fonts: None, failed: None };
+    let frames = until.as_secs_f64() * film.fps as f64;
     FILM.set(Mutex::new(film)).map_err(|_| "already filming".to_owned())?;
     crate::clock::make_virtual();
+    watch(frames);
     Ok(())
+}
+
+/// The film's watchdog: it ends a film nobody reads any more (what it says goes into a pipe whose
+/// reader has gone), one that makes no frame for too long, and one that has taken far longer than its
+/// frames could. Through the render first, as a film ends; and if the render does not end it in a few
+/// seconds, the process goes all the same.
+fn watch(frames: f64) {
+    let (first, between) = match std::env::var("PLEAMAR_FILM_PATIENCE").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|s| s.is_finite() && *s > 0.0) {
+        Some(s) => (Duration::from_secs_f64(s * 4.0), Duration::from_secs_f64(s)),
+        None => (FIRST_FRAME_PATIENCE, FRAME_PATIENCE),
+    };
+    let whole = WHOLE_START + WHOLE_PER_FRAME.mul_f64(frames.max(1.0));
+    let started = *STARTED.get_or_init(std::time::Instant::now);
+    let _ = std::thread::Builder::new().name("film watchdog".into()).spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(200));
+            let now = started.elapsed();
+            let why = if let Some(which) = reader_gone() {
+                Some(format!("nobody reads its {which} any more: the film ends here"))
+            } else if !WRITTEN_ANY.load(std::sync::atomic::Ordering::Acquire) && now > first {
+                Some(format!("no frame in {} s: the film ends here", first.as_secs()))
+            } else if WRITTEN_ANY.load(std::sync::atomic::Ordering::Acquire)
+                && now.saturating_sub(Duration::from_millis(WRITTEN_AT_MS.load(std::sync::atomic::Ordering::Acquire))) > between
+            {
+                Some(format!("no new frame in {} s: the film ends here", between.as_secs()))
+            } else if now > whole {
+                Some(format!("it has filmed for {} s, longer than its frames can take: the film ends here", now.as_secs()))
+            } else {
+                None
+            };
+            let Some(why) = why else { continue };
+            let _ = GIVE_UP.set(why);
+            // The render ends it at its next round (`round`); if it is stuck where no round comes,
+            // what was written is closed here, if it can be, and the process goes.
+            std::thread::sleep(Duration::from_secs(5));
+            if let Some(m) = GIVE_UP.get() {
+                eprintln!("film   · {m} (the render did not end it)");
+            }
+            if FILM.get().is_some_and(|f| f.try_lock().is_ok()) {
+                finish();
+            }
+            #[cfg(feature = "luau")]
+            crate::logic_luau::stop_children();
+            crate::leave(1);
+        }
+    });
+}
+
+/// Whether what the film says (its standard output or error output) goes to a pipe or a terminal
+/// whose other end has gone: which. A file, or one closed from the start, is never gone.
+fn reader_gone() -> Option<&'static str> {
+    #[cfg(unix)]
+    for (fd, which) in [(1, "output"), (2, "error output")] {
+        let mut p = libc::pollfd { fd, events: 0, revents: 0 };
+        // SAFETY: a descriptor of the process, looked at without waiting.
+        let r = unsafe { libc::poll(&mut p, 1, 0) };
+        if r > 0 && p.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+            return Some(which);
+        }
+    }
+    None
 }
 
 pub fn on() -> bool {
@@ -101,6 +182,9 @@ pub fn on() -> bool {
 pub fn round(to_render: &Sender<ToRender>) -> bool {
     let Some(f) = FILM.get() else { return false };
     let mut f = f.lock().unwrap();
+    if let Some(why) = GIVE_UP.get() {
+        f.failed.get_or_insert_with(|| why.clone());
+    }
     if f.failed.is_some() {
         return true;
     }
@@ -119,9 +203,9 @@ pub fn round(to_render: &Sender<ToRender>) -> bool {
     gone >= f.until
 }
 
-/// The film is closed: the video is finished. Said what was written, or what failed.
-pub fn finish() {
-    let Some(f) = FILM.get() else { return };
+/// The film is closed: the video is finished. Said what was written, or what failed: whether it failed.
+pub fn finish() -> bool {
+    let Some(f) = FILM.get() else { return false };
     let mut f = f.lock().unwrap();
     let written = f.written;
     let out = f.out.display().to_string();
@@ -140,6 +224,7 @@ pub fn finish() {
     if let Some(m) = &f.failed {
         eprintln!("film   · {m}");
     }
+    f.failed.is_some()
 }
 
 impl Film {
@@ -243,6 +328,10 @@ impl Film {
             self.failed = Some(e);
         }
         self.written += 1;
+        if let Some(started) = STARTED.get() {
+            WRITTEN_AT_MS.store(started.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Release);
+            WRITTEN_ANY.store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     /// The pointer, the clicks and the keycaps, on the frame.

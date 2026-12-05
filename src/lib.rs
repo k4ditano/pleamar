@@ -165,6 +165,8 @@ const HELP: &str = "pleamar [options]
                       give the same frames anywhere. OUT is a folder (PNG frames) or a video
                       (.mp4 .webm .mkv .mov .gif, with ffmpeg); the keys pressed, the clicks and the
                       pointer are drawn on it. As long as --seconds says, or the script plus a second
+                      (given up, ending with 1, when nobody reads what it says any more or no frame
+                      comes for 30 s: PLEAMAR_FILM_PATIENCE=S)
   --fps N             frames per second of a film (60)
   --describe FILE     with --film: what the last frame holds, as `describe json` (each zone with
                       `at`, the file:line it was written in), written to FILE: a still to point at
@@ -1084,7 +1086,8 @@ fn quit_after_render(tx: &std::sync::mpsc::Sender<ToRender>) -> ! {
 }
 
 fn quit() -> ! {
-    platform::film::finish();
+    // A film that failed (its writer, or given up by its watchdog) says so in how it ends.
+    let failed = platform::film::finish();
     layout::finish();
     if let Some(f) = BEFORE_QUIT.lock().unwrap().take() {
         f();
@@ -1093,7 +1096,7 @@ fn quit() -> ! {
     microphone::close_all();
     #[cfg(feature = "luau")]
     logic_luau::stop_children();
-    leave(0)
+    leave(if failed { 1 } else { 0 })
 }
 
 /// Out of the process once everything of ours is done, with what it said written out,
