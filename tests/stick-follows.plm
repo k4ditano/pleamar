@@ -1,0 +1,20 @@
+// expect: ok
+language 0.4
+// A chat that sticks to its end while its last message grows a few words at a time (tests/stick_follows.rs):
+// each new line is followed in one frame, not with a spring of ~35 (P15).
+scene StickFollows {
+    surface { size: 420, 480 }
+    let ink = #f5f7f5
+    model said max 40 { id: number; text: text; mine: bool }
+    column chat {
+        at: 16, 16
+        view: 388, 448
+        stick: end
+        gap: 8
+        for m in said key m.id {
+            row { padding: 10; fill: if(m.mine, #2f5a50, #232526); corner: 14; place: if(m.mine, 1, 0)
+                text m.text { size: 13; width: 300; tight: true; color: ink; markdown: true }
+            }
+        }
+    }
+}

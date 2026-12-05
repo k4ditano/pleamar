@@ -2,6 +2,16 @@
 
 The highlights of each line of releases; every release, with what changed, is in [Releases](https://github.com/k4ditano/pleamar/releases).
 
+- **A chat follows a reply as it streams without moving all the time.** A list
+  with `stick: end` that is at its end follows a new line or two in one frame,
+  instead of a spring of ~35 frames for every line; a new message or a picture
+  still travels. While a reply streams, a third fewer rounds and half the CPU.
+  A big list in a window the layout works out (`view:`, a `for` with no `key`)
+  makes only the rows its list has reached, as other big lists do, so a high
+  `max` costs nothing until it is used. And a film (`--film`) ends when nobody
+  reads what it says any more, or when it makes no frame for 30 s
+  (`PLEAMAR_FILM_PATIENCE`), with 1.
+
 - **The wheel goes to one list: the one the pointer is on.** Of lists with
   `view:` inside each other, the innermost that can still move takes the
   wheel, for each axis on its own; the outer one takes it only once the inner

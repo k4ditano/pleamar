@@ -518,6 +518,9 @@ pub fn run(
     // (And until when it settles: its texts are measured over a few frames after it appears, and meanwhile it follows its end
     // without the spring.)
     let mut stuck: std::collections::HashMap<usize, (f32, bool, Option<std::time::Instant>)> = std::collections::HashMap::new();
+    // (And whether its scroll ended the last round still at its end: then a small growth is followed in one
+    // frame, not with the spring, P15.)
+    let mut stuck_resting: std::collections::HashSet<usize> = std::collections::HashSet::new();
     // A scene read again with more rows (`language::rows`): the properties the compiler made
     // (`·placed12`, `·along40`) are numbered by how many rows came before them, so they are
     // not found again by name. For its first frames they are where they go, not travelling
@@ -1356,6 +1359,7 @@ pub fn run(
                     kept.clear();
                     sticks = scene.behaviors.iter().enumerate().filter(|(_, b)| matches!(b, Behavior::Stick { .. })).map(|(k, _)| k).collect();
                     stuck.clear();
+                    stuck_resting.clear();
                     for &k in keeps.iter().chain(&sticks) {
                         let (scroll, is_keep) = match &scene.behaviors[k] {
                             Behavior::Keep { scroll, .. } => (scroll, true),
@@ -5159,6 +5163,26 @@ pub fn run(
                         alive_by.push("a list that starts at its end".to_owned());
                     }
                 }
+            } else if is_pinned && is_shown && stuck_resting.contains(&k) && (u < was_until || (u > was_until && u - was_until <= STICK_FOLLOWS_AT_ONCE)) {
+                // At rest at its end, it grew a line or two (a reply streaming): there it goes in this frame. With
+                // the spring, each line was ~35 frames of travel, and a reply that grows a line every few hundred
+                // milliseconds kept the list moving the whole time (P15: ~28 rounds a second). Where it ends is the same.
+                // And one that shrank is already drawn at its new end (the shift is kept within it): its spring
+                // travelled ~30 frames down to it with nothing seen moving.
+                let p = &mut props[scroll.0 as usize];
+                if p.x != u || p.target != u {
+                    p.set(u);
+                    readers.touch(*scroll);
+                    if timing {
+                        alive_by.push("a list following its end".to_owned());
+                    }
+                }
+            }
+            let p = &props[scroll.0 as usize];
+            if is_pinned && p.at_rest() && (p.x - u).abs() < 0.5 {
+                stuck_resting.insert(k);
+            } else {
+                stuck_resting.remove(&k);
             }
         }
         // `keep: visible`: with everything laid out for this frame, a list whose first child seen
@@ -7379,6 +7403,9 @@ pub fn run(
     }
 }
 
+/// How much a list that sticks to its end (`stick: end`) may grow, at rest at its end, to follow it in one frame
+/// instead of with its spring: a line or two of text (P15). A new message, a picture, travels.
+const STICK_FOLLOWS_AT_ONCE: f32 = 40.0;
 /// How long a frame waits for the workshop to lay out a text whose box depends on it and
 /// that has nothing yet to show (T12). A line takes it well under a millisecond, a long
 /// reply in markdown one or two; past this the frame goes without it, as before.
