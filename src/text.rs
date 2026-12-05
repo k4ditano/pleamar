@@ -1885,8 +1885,13 @@ impl Texts {
                 if p.exhausted {
                     return; // keep the previous complete layout until the rebuild
                 }
-                if self.layouts.len() > 512 {
-                    self.layouts.clear();
+                // Kept to what is drawn now. Emptied whole past 512, a window with more texts
+                // than that in sight (ola's diff page of 64 rows over its chat) lost the ones it
+                // was drawing as the others came in, asked for them again, and so on forever: the
+                // rows came out blank, or with the words they had before.
+                if self.layouts.len() >= LAYOUTS_KEPT.max(2 * self.working.layouts.len()) {
+                    let seen = &self.working.layouts;
+                    self.layouts.retain(|k, _| seen.contains(k));
                 }
                 self.layouts.insert(key, layout);
             }
@@ -2135,6 +2140,9 @@ const LIVE_BUDGET: u64 = (ATLAS_SIZE as u64 * ATLAS_SIZE as u64) / 4;
 
 /// How many frames a live picture of its own goes unseen before it is let go.
 const UNSEEN_FRAMES: u32 = 120;
+/// Layouts kept by the drawing's side besides those in sight: past this many (or twice what is in
+/// sight), only those in sight stay.
+const LAYOUTS_KEPT: usize = 512;
 
 /// A GIF, an animated PNG or an animated WebP, frame by frame, fitted like
 /// `rasterize_image` and premultiplied, each with how long it lasts. `None`

@@ -1,0 +1,25 @@
+// expect: ok
+language 0.14
+// Six hundred texts in sight at once, then all of them changed (ola's diff page of 64 rows over its
+// chat): every one is drawn, the first time and after the change (`text::LAYOUTS_KEPT`).
+scene ManyTexts {
+    surface { size: 1000, 700 }
+    model ll max 64 { a: text; b: text; c: text; d: text; e: text; f: text; g: text; h: text; i: text; j: text }
+    box { from: 0, 0; size: 1000, 700; color: #ffffff }
+    column { at: 4, 4; gap: 0
+        for l in ll {
+            row { gap: 2
+                text l.a { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.b { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.c { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.d { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.e { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.f { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.g { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.h { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.i { size: 8; color: #000000; width: 96; lines: 1 }
+                text l.j { size: 8; color: #000000; width: 96; lines: 1 }
+            }
+        }
+    }
+}
