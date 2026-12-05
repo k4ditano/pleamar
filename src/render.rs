@@ -1035,7 +1035,8 @@ pub fn run(
         sec_before[1] = (listened_at - rested_at).as_secs_f64() * 1000.0;
         incoming.extend(rx.try_iter());
         // Sheets waiting for a card that can show on them: asked again.
-        if card_again_at.is_some_and(|at| crate::clock::now() >= at) {
+        // On the system's clock: a film's only moves with frames, and none is made until a card comes.
+        if card_again_at.is_some_and(|at| std::time::Instant::now() >= at) {
             card_again_at = None;
             incoming.extend(waiting_sheets.drain(..).map(ToRender::Sheet));
         }
@@ -1446,7 +1447,7 @@ pub fn run(
                                     println!("render · {why}: asked again every {} ms", CARD_AGAIN.as_millis());
                                 }
                                 waiting_sheets.push(n);
-                                card_again_at = Some(now + CARD_AGAIN);
+                                card_again_at = Some(std::time::Instant::now() + CARD_AGAIN);
                                 continue;
                             }
                         }
