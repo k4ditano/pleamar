@@ -1724,4 +1724,60 @@ scene Headed {
         assert!(from_rows.recv_timeout(std::time::Duration::from_millis(300)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    const WINDOWED: &str = "scene Windowed {
+    surface { size: 320, 320 }
+    model feed max 200 { title: text; on: bool }
+    column list { at: 10, 10; view: 300, 300; gap: 4
+        for r in feed {
+            group { size: 300, 40
+                box { from: 0, 0; size: 300, 40; color: if(r.on, #5a4033, #33405a) }
+                zone box tap { from: 0, 0; size: 300, 40; label: r.title }
+                text r.title { at: 8, 20; anchor: left center; size: 12; color: #ffffff }
+                on press tap { r.on = r.on == false }
+            }
+        }
+    }
+}
+";
+
+    /// A window the layout works out (`view:`, a `for` with no `key` and no `from`) makes the
+    /// rows its list reached too: the copies past the slice the logic sent are not there
+    /// either, and its zones and rules wait for them. Asked for all, the scene read as before.
+    #[test]
+    fn a_window_the_layout_works_out_makes_its_first_rows_and_grows() {
+        let _turn = GROWING_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = std::env::temp_dir().join(format!("pleamar-rows-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("window.plm");
+        std::fs::write(&path, WINDOWED).unwrap();
+        let path = path.to_str().unwrap().to_owned();
+        let (lazy, _) = super::read_file(&path).unwrap();
+        let (all, _) = crate::language::read_file(&path).unwrap();
+        let first = crate::language::rows::FIRST;
+        let cut: Vec<(&str, usize, usize)> = lazy.rows.cut.iter().map(|r| (r.model.as_str(), r.made, r.capacity)).collect();
+        assert_eq!(cut, vec![("feed", first, 200)]);
+        assert_eq!(lazy.zones.len(), all.zones.len() - (200 - first));
+        assert!(lazy.rules.len() < all.rules.len() && lazy.instrs.len() < all.instrs.len());
+        assert_eq!(format!("{:?}{:?}", lazy.facts, lazy.texts), format!("{:?}{:?}", all.facts, all.texts));
+        let ids: std::collections::HashSet<&str> = all.zones.iter().map(|z| z.id).collect();
+        assert!(lazy.zones.iter().all(|z| ids.contains(z.id)));
+        // Past its rows: read again with more.
+        let mut facts: Vec<f32> = lazy.facts.iter().map(|f| f.1).collect();
+        let (to_render, from_rows) = std::sync::mpsc::channel();
+        let (to_logic, _logic) = std::sync::mpsc::channel();
+        facts[lazy.rows.cut[0].count.0 as usize] = (first + 1) as f32;
+        super::grow_rows(&lazy, &|r| facts[r.count.0 as usize] as usize, &to_render, &to_logic);
+        let grown = match from_rows.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(crate::scene::ToRender::Scene(e)) => e,
+            _ => panic!("no scene with more rows came"),
+        };
+        assert_eq!(grown.rows.cut.iter().map(|r| r.made).collect::<Vec<_>>(), vec![crate::language::rows::grown(first, first + 1, 200)]);
+        // Asked for all of them: the same scene as read with no limit.
+        crate::language::rows::want(&path, "feed", 200);
+        let (whole, _) = super::read_file(&path).unwrap();
+        assert!(whole.rows.cut.is_empty());
+        assert!(compiled(&whole) == compiled(&all), "read with all its rows, the scene is not the one read as before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

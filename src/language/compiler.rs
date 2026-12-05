@@ -8835,8 +8835,10 @@ impl<'a> Compiler<'a> {
                     }
                     _ => None,
                 };
-                // Only the rows its list has reached (`rows`); a window the layout works out has its own.
-                let made = if auto.is_none() { self.rows_made(&model, capacity, &from) } else { capacity };
+                // Only the rows its list has reached (`rows`), a window the layout works out too: its
+                // copies past the slice the logic sent are not there either (`count`), and its window
+                // moves by the model's `max`, not by the copies made.
+                let made = self.rows_made(&model, capacity, &from);
                 let from = auto.clone().unwrap_or(from);
                 for k in 0..made {
                     let mut it = self.for_iteration(&var, &model, k, &from, keyed);
