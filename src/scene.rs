@@ -2487,62 +2487,66 @@ impl Scene {
         self.pages.iter().filter(|p| !p.when.is_true(c)).collect()
     }
 
-    /// Siblings with `z:` sorted by it (the same value: as declared), each
-    /// taking the place in the sequence of the one it now stands for.
+    /// Siblings with `z:` sorted by it (the same value: as declared), each drawn where it was
+    /// written or, if one below it was written later, right after that one: never before its
+    /// own place.
+    ///
+    /// They used to swap places: the one on top took the place of the last one written, and the
+    /// others went down the line. A group with a smaller `z` written after the bigger ones went
+    /// up to the place of an earlier one, under everything written in between —and so did its
+    /// zones—: ola's model picker (`z: 7`, written after a `z: 8` and a `z: 9`) was drawn and
+    /// pressed under the full-window catch written just before it, which took every press over
+    /// the card. Drawn no earlier than where it is written, a group with `z:` stays over what
+    /// was written before it, as a group without one does.
     pub fn z_arrange(&self, c: Ctx) -> Option<ZArrangement> {
         if self.zblocks.is_empty() {
             return None;
         }
         let n = self.instrs.len();
-        // Each set of siblings, sorted: where each one stands among them (its
-        // zones' place), and for the ones that draw, the one drawn in their place.
+        // Each set of siblings, sorted: where each one stands among them (its zones' place,
+        // when several are drawn at the same place), and the place it is drawn at.
         let mut rank = vec![0usize; self.zblocks.len()];
         let mut set_start = vec![0usize; self.zblocks.len()];
-        let mut content: Vec<usize> = (0..self.zblocks.len()).collect();
         let mut parents: Vec<u32> = self.zblocks.iter().map(|b| b.parent).collect();
         parents.sort_unstable();
         parents.dedup();
+        // What is drawn at each place, in order: the groups whose place it became.
+        let mut drawn_at: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
         for p in parents {
             let set: Vec<usize> = (0..self.zblocks.len()).filter(|k| self.zblocks[*k].parent == p).collect();
-            let mut sorted = set.clone();
+            let mut sorted = set;
             sorted.sort_by(|a, b| self.zblocks[*a].z.eval(c).total_cmp(&self.zblocks[*b].z.eval(c)).then(a.cmp(b)));
-            let start = set.iter().map(|k| self.zblocks[*k].range.start).min().unwrap_or(0);
+            let mut at = 0usize;
             for (r, k) in sorted.iter().enumerate() {
                 rank[*k] = r;
-                set_start[*k] = start;
-            }
-            // Only the ones that draw something swap places in the sequence.
-            let drawing = |k: &&usize| !self.zblocks[**k].range.is_empty();
-            for (slot, drawn) in set.iter().filter(drawing).zip(sorted.iter().filter(drawing)) {
-                content[*slot] = *drawn;
-                // Its zones go where it is drawn, not where the first of its siblings
-                // was written: the one on top is drawn in the place of the last one, and
-                // what is written between them without `z:` —a list— is under it.
-                set_start[*drawn] = self.zblocks[*slot].range.start;
-            }
-            // One that draws nothing goes with the one below it that does.
-            let mut at = start;
-            for k in &sorted {
-                if drawing(&k) {
-                    at = set_start[*k];
-                } else {
-                    set_start[*k] = at;
+                at = at.max(self.zblocks[*k].range.start);
+                set_start[*k] = at;
+                if !self.zblocks[*k].range.is_empty() {
+                    drawn_at.entry(at).or_default().push(*k);
                 }
             }
         }
         let mut order = Vec::with_capacity(n);
-        let starts: std::collections::HashMap<usize, usize> = self.zblocks.iter().enumerate().filter(|(_, b)| !b.range.is_empty()).map(|(k, b)| (b.range.start, k)).collect();
+        let starts: std::collections::HashMap<usize, usize> = self.zblocks.iter().filter(|b| !b.range.is_empty()).map(|b| (b.range.start, b.range.end)).collect();
         let mut i = 0;
         while i < n {
-            match starts.get(&i) {
-                Some(&slot) => {
-                    order.extend(self.zblocks[content[slot]].range.clone());
-                    i = self.zblocks[slot].range.end.max(i + 1);
+            if let Some(here) = drawn_at.get(&i) {
+                for k in here {
+                    order.extend(self.zblocks[*k].range.clone());
                 }
+            }
+            match starts.get(&i) {
+                Some(&end) => i = end.max(i + 1),
                 None => {
                     order.push(i);
                     i += 1;
                 }
+            }
+        }
+        // (The place after the last instruction: a group that draws nothing, written last.)
+        if let Some(here) = drawn_at.get(&n) {
+            for k in here {
+                order.extend(self.zblocks[*k].range.clone());
             }
         }
         let zone_rank = self

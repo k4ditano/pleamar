@@ -1,0 +1,22 @@
+// expect: ok
+language 0.14
+// A card with `z: 7` written after a group with `z: 9` and right after a catch over the whole
+// window that has no `z:` (ola's model picker): the card is drawn over the catch and takes the
+// press over it. It is never drawn before where it is written (the `z: 9` goes after it).
+scene ZAfterHigher {
+    surface { size: 300, 200 }
+    fact caught = 0
+    fact card = 0
+    box { from: 0, 0; size: 300, 200; color: #202020 }
+    group { z: 9
+        box { from: 250, 150; size: 40, 40; color: #00ff00 }
+    }
+    zone box catch { from: 0, 0; size: 300, 200 }
+    on press catch { caught = caught + 1 }
+    group { z: 7
+        box { from: 50, 50; size: 200, 100; color: if(card > 0, #0000ff, #ff0000) }
+        zone box cardhit { from: 50, 50; size: 200, 100 }
+        on press cardhit { card = card + 1 }
+    }
+    box { from: 0, 0; size: 20, 20; color: if(caught > 0, #ffffff, #000000) }
+}
