@@ -982,6 +982,33 @@ fn under(prefix: &str, line: &str) -> String {
     }
 }
 
+/// A script's key, as a keyboard sends it: its name, the letters it writes when it writes
+/// any (`space`, `at`, or one character), and the modifiers held with it.
+fn key_named(spec: &str) -> (String, Option<String>, Mods) {
+    let mut m = Mods::default();
+    let mut name = spec;
+    for (prefix, sets) in [("Ctrl+", 0), ("Alt+", 1), ("Shift+", 2), ("Super+", 3)] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            name = rest;
+            match sets {
+                0 => m.ctrl = true,
+                1 => m.alt = true,
+                2 => m.shift = true,
+                _ => m.logo = true,
+            }
+        }
+    }
+    // A key that writes a letter writes it, as a keyboard's does: `key:space`, `key:at`, `key:a`.
+    let typed = match name {
+        "space" => Some(" ".to_owned()),
+        "at" => Some("@".to_owned()),
+        one if one.chars().count() == 1 => Some(one.to_owned()),
+        _ => None,
+    }
+    .filter(|_| !m.ctrl && !m.alt && !m.logo);
+    (name.to_owned(), typed, m)
+}
+
 /// One step of a `--mouse` script (what goes before the `@`): what the render
 /// is told for it, in order. Also the film's (`--film`), on its virtual clock.
 pub(crate) fn mouse_step(what: &str) -> Vec<ToRender> {
@@ -993,32 +1020,19 @@ pub(crate) fn mouse_step(what: &str) -> Vec<ToRender> {
         "right" => vec![ToRender::Button(1, true), ToRender::Button(1, false)],
         // `key:Escape`, `key:Ctrl+a`: down and up.
         t if t.starts_with("key:") => {
-            let mut m = Mods::default();
-            let mut name = &t[4..];
-            for (prefix, sets) in [("Ctrl+", 0), ("Alt+", 1), ("Shift+", 2), ("Super+", 3)] {
-                if let Some(rest) = name.strip_prefix(prefix) {
-                    name = rest;
-                    match sets {
-                        0 => m.ctrl = true,
-                        1 => m.alt = true,
-                        2 => m.shift = true,
-                        _ => m.logo = true,
-                    }
-                }
-            }
-            // A key that writes a letter writes it, as a keyboard's does: `key:space`, `key:at`, `key:a`.
-            let typed = match name {
-                "space" => Some(" ".to_owned()),
-                "at" => Some("@".to_owned()),
-                one if one.chars().count() == 1 => Some(one.to_owned()),
-                _ => None,
-            }
-            .filter(|_| !m.ctrl && !m.alt && !m.logo);
-            vec![ToRender::Key(name.to_owned(), typed, m, 0), ToRender::KeyReleased(name.to_owned(), 0)]
+            let (name, typed, m) = key_named(&t[4..]);
+            vec![ToRender::Key(name.clone(), typed, m, 0), ToRender::KeyReleased(name, 0)]
         }
-        // `keydown:Left`, `keyup:Left`: a key held, and let go later.
-        t if t.starts_with("keydown:") => vec![ToRender::Key(t[8..].to_owned(), None, Mods::default(), 0)],
-        t if t.starts_with("keyup:") => vec![ToRender::KeyReleased(t[6..].to_owned(), 0)],
+        // `keydown:Left`, `keyup:Left`: a key held, and let go later. A held letter writes
+        // what it says, as a keyboard's does: a walking listens to its letters, not to taps.
+        t if t.starts_with("keydown:") => {
+            let (name, typed, m) = key_named(&t[8..]);
+            vec![ToRender::Key(name, typed, m, 0)]
+        }
+        t if t.starts_with("keyup:") => {
+            let (name, _, _) = key_named(&t[6..]);
+            vec![ToRender::KeyReleased(name, 0)]
+        }
         // `type:hello`: letter by letter, like a keyboard. A `_` is a space; an `@` is
         // itself (the time goes after the last one: `type:@Chief@600`).
         t if t.starts_with("type:") => t[5..]

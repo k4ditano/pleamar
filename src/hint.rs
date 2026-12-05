@@ -58,6 +58,10 @@ pub struct Walking {
     spots: Vec<[f32; 2]>,
     /// The element that has just stopped, so the render can take its rows down.
     stopped: Option<usize>,
+    /// A zone has been picked and its press is the render's to finish. While it is, the
+    /// walking stays on —its keyboard lent with it, so the key let go is heard— and takes
+    /// no more keys: the next press is the one being held.
+    picked: bool,
     /// Whether the keyboard the render holds exclusively was borrowed for this walking, to be
     /// given back when it ends (`give_back`).
     lent: bool,
@@ -151,6 +155,7 @@ impl Walking {
         let ids = ids.into_iter().take(zones.len()).collect();
         self.spots = label_spots(&boxes);
         self.hint = Some(h);
+        self.picked = false;
         self.typed.clear();
         self.zones = zones;
         self.chords = chords;
@@ -172,6 +177,11 @@ impl Walking {
         // whoever wants them, as they would with the walking off.
         if mods.ctrl || mods.alt || mods.logo {
             return Answer::Pass;
+        }
+        // A zone was picked and its press is the render's to finish: no other key is a chord
+        // meanwhile, and the walking ends when that press is over.
+        if self.picked {
+            return Answer::Taken;
         }
         match name {
             "Escape" => {
@@ -203,11 +213,16 @@ impl Walking {
             // would then be another zone, and the press would land on it. The
             // name says whether this is still the one it offered.
             let same = scene.zones.get(zone).is_some_and(|z| z.id == self.ids[i]);
-            self.stop();
             if !same {
+                self.stop();
                 eprintln!("hints · the scene was read again while walking: not pressing");
                 return Answer::Cancel;
             }
+            // The press is the render's to finish: a chord is a hand's press, and a hand can
+            // keep it down. The walking stays on meanwhile, so the key let go is heard (the
+            // whole gesture is longer than a tap), and the render stops it when that press
+            // is over.
+            self.picked = true;
             return Answer::Pick(zone);
         }
         if self.chords.iter().any(|c| c.starts_with(self.typed.as_str())) {
@@ -241,6 +256,7 @@ impl Walking {
 
     /// Ends the walking, whatever was typed.
     pub fn stop(&mut self) {
+        self.picked = false;
         if self.hint.is_some() {
             self.stopped = self.hint;
         }
@@ -278,6 +294,12 @@ impl Walking {
 
     fn touch(&mut self) {
         self.until = Some(Instant::now() + self.wait);
+    }
+
+    /// Whether a zone was picked and its press is being finished: the walking takes no more
+    /// keys and must not be walked again until it is over.
+    pub fn picked(&self) -> bool {
+        self.picked
     }
 
     /// The element that has just stopped, once.
@@ -800,5 +822,20 @@ mod tests {
         assert_eq!(all[8], "sa");
         assert!(all.iter().all(|c| c.len() == 2));
         assert_eq!(all.len(), 16);
+    }
+
+    #[test]
+    fn a_picked_walking_takes_no_more_keys_and_stop_clears_it() {
+        // The press a chord started is the render's to finish (it may be held): the walking
+        // stays on meanwhile —so the key let go is heard— and takes no second chord.
+        let scene = Scene::default();
+        let none = crate::scene::Mods::default();
+        let mut w = Walking { hint: Some(0), picked: true, ..Walking::default() };
+        assert!(matches!(w.answer(&scene, "a", Some("a"), none), Answer::Taken));
+        assert!(matches!(w.answer(&scene, "Escape", None, none), Answer::Taken));
+        assert!(w.on(), "still on until the press is over");
+        w.stop();
+        assert!(!w.on() && !w.picked);
+        assert_eq!(w.take_stopped(), Some(0));
     }
 }

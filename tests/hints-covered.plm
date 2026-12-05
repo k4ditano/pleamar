@@ -1,0 +1,17 @@
+// expect: ok
+// Two zones over the same box: the one below cannot be pressed by a hand. A chord that picks
+// it must end the walking, not keep it on with the keyboard borrowed (`tests/hints_walk.rs`).
+scene Covered {
+    surface { size: 360, 240 }
+    fact holds = 0
+    fact taps = 0
+    zone box under { from: 30, 40; size: 140, 40; label: "Under" }
+    zone box over { from: 30, 40; size: 140, 40; label: "Over" }
+    on press under { taps = taps + 1 }
+    on hold under for 700ms { holds = holds + 1 }
+    hints walk { keys: "asdfgh"; max: 16 }
+    for h in walk {
+        box { from: h.x - 11, h.y - 8; size: 22, 16; corner: 8; color: #9ed6bd }
+        text "{upper(h.key)}" { at: h.x, h.y; anchor: center; size: 10; color: #10161a }
+    }
+}

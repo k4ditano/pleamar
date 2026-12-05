@@ -269,7 +269,10 @@ impl OwnFrames {
                 let (tx, rx) = std::sync::mpsc::channel::<Show>();
                 let (wl, device) = (self.wl.clone(), device.clone());
                 let connection = DMABUFS.get().map(|d| d.connection.clone());
-                let _ = std::thread::Builder::new().name("frames shown".into()).spawn(move || {
+                let surface = wl.id();
+                let wl_id = surface.clone();
+                FRAMES_SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(surface.clone());
+                let started = std::thread::Builder::new().name("frames shown".into()).spawn(move || {
                     for job in rx {
                         match job {
                             Show::Frame { buffer, px, pieces, sent } => {
@@ -305,7 +308,12 @@ impl OwnFrames {
                             let _ = c.flush();
                         }
                     }
+                    // Its last commit is made: a surface that left can be destroyed now (#184).
+                    frames_shown_ended(&surface);
                 });
+                if started.is_err() {
+                    frames_shown_ended(&wl_id);
+                }
                 *self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx.clone());
                 tx
             })
@@ -1290,7 +1298,42 @@ struct Placed {
 /// the render heard: a frame it committed in between reached the compositor on a surface whose
 /// layer was gone, reset to no size and no edges, and pleamar-wm threw the scene out
 /// ("width 0 requested without setting left and right anchors", pleamar#184).
-static RETIRING: Mutex<Vec<(Placed, Connection)>> = Mutex::new(Vec::new());
+/// The render letting go is not the last commit: a surface with frames of its own hands them
+/// over from a thread of its own ("frames shown"), which can still be waiting for the card to
+/// finish one, and commits it after. So each waits for both: the render (`true` once it let go)
+/// and that thread, if it has one, to have ended (`FRAMES_SHOWN`).
+static RETIRING: Mutex<Vec<(Placed, Connection, bool)>> = Mutex::new(Vec::new());
+
+/// The surfaces whose frames-shown thread is still running, once per thread: until it ends, it
+/// may commit on them.
+static FRAMES_SHOWN: Mutex<Vec<wayland_client::backend::ObjectId>> = Mutex::new(Vec::new());
+
+/// A frames-shown thread has ended: whatever it committed on its surface is committed.
+fn frames_shown_ended(surface: &wayland_client::backend::ObjectId) {
+    {
+        let mut shown = FRAMES_SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(k) = shown.iter().position(|s| s == surface) {
+            shown.swap_remove(k);
+        }
+    }
+    destroy_retired();
+}
+
+/// Destroys the surfaces that left that nothing can commit on any more: the render has let go
+/// of them, and their frames-shown thread, if they had one, has ended.
+fn destroy_retired() {
+    let gone: Vec<(Placed, Connection, bool)> = {
+        let mut retiring = RETIRING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let shown = FRAMES_SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (gone, kept) = std::mem::take(&mut *retiring).into_iter().partition(|(p, _, released)| *released && !shown.contains(&p.role.wl().id()));
+        *retiring = kept;
+        gone
+    };
+    for (p, connection, _) in gone {
+        drop(p);
+        let _ = connection.flush();
+    }
+}
 
 /// Takes out of `placed` the surfaces `gone` says, to be destroyed once the render has let go of
 /// them. One the render was never given (not configured yet) is destroyed here: nothing paints on it.
@@ -1300,7 +1343,7 @@ fn retire(placed: &mut Vec<Placed>, connection: &Connection, gone: impl Fn(&Plac
     let mut retiring = RETIRING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for p in going {
         if p.pending.is_none() {
-            retiring.push((p, connection.clone()));
+            retiring.push((p, connection.clone(), false));
         }
     }
 }
@@ -2203,16 +2246,8 @@ fn lock_face_for_gone_monitor(output: &wl_output::WlOutput) -> Vec<u32> {
 /// The render has let go of surface `id`: if it was the face of a monitor that
 /// went while locked, it can be destroyed now.
 pub fn sheet_released(id: u32) {
-    let gone: Vec<(Placed, Connection)> = {
-        let mut retiring = RETIRING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (gone, kept) = std::mem::take(&mut *retiring).into_iter().partition(|(p, _)| p.id == id);
-        *retiring = kept;
-        gone
-    };
-    for (p, connection) in gone {
-        drop(p);
-        let _ = connection.flush();
-    }
+    RETIRING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter_mut().filter(|(p, _, _)| p.id == id).for_each(|(_, _, released)| *released = true);
+    destroy_retired();
     let Some(c) = LOCKS.get() else { return };
     let mut engaged = c.engaged.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(e) = engaged.as_mut() else { return };

@@ -1,0 +1,21 @@
+// expect: ok
+// A zone that only acts when held —like the session buttons of a Control Center— and a plain
+// one: a chord is a hand's press, so keeping the letter down holds the zone and letting go
+// lets go (`tests/hints_walk.rs`).
+scene HintsHold {
+    surface { size: 360, 240 }
+    fact taps = 0
+    fact holds = 0
+    fact holding = 0
+    zone box confirm { from: 30, 40; size: 140, 40; label: "Confirm" }
+    zone box plain { from: 30, 140; size: 140, 40; label: "Plain" }
+    on press confirm { holding = 1 }
+    on release confirm { holding = 0 }
+    on hold confirm for 700ms { holds = holds + 1 }
+    on press plain { taps = taps + 1 }
+    hints walk { keys: "asdfgh"; max: 16 }
+    for h in walk {
+        box { from: h.x - 11, h.y - 8; size: 22, 16; corner: 8; color: #9ed6bd }
+        text "{upper(h.key)}" { at: h.x, h.y; anchor: center; size: 10; color: #10161a }
+    }
+}

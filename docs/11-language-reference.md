@@ -3,7 +3,7 @@
 **What this note is.** The complete, exact description of what the language accepts. [The language — the guide](09-language-v0.md) is the guide —read straight through, with the reason behind each thing—; this is where a doubt gets looked up. It comes from the compiler (`src/language/`), not from memory, and **it cannot fall behind without `./run-tests.sh` saying so**: its whole examples compile, and its vocabulary (§17) is compared against the one the compiler consults.
 
 ```sh
-pleamar --version                  # pleamar 0.8.4 · language 0.15
+pleamar --version                  # pleamar 0.8.7 · language 0.15
 pleamar --check scene.plm      # reads it, with whatever it imports; says whether it is fine, exits
 ./run-tests.sh                        # tests/*.plm, examples/*.plm and the examples in this note
 ```
@@ -2176,8 +2176,10 @@ a group —the scene's own body is one— and offers **every zone of that group*
 chord: a `hints` at the scene's level walks everything, one inside a panel walks
 that panel. While it is on, the keys are the walking's: a chord presses its zone
 as a hand would —the pointer goes, presses, lets go, the same path a `press`
-takes—, Escape ends it, Backspace takes a letter back, and a key that starts no
-chord starts again from nothing instead of ending. Its name is a **signal of its
+takes—, and a chord kept down keeps the press down, so a zone that acts on an
+`on hold` fires once the letter has been held that long, and letting go before
+it is a tap as a quick click is; Escape ends it, Backspace takes a letter back,
+and a key that starts no chord starts again from nothing instead of ending. Its name is a **signal of its
 own**: `emit walk` turns it on, and again turns it off, from a rule, from the
 logic or from outside with `--say`.
 
