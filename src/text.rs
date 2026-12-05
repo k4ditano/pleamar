@@ -1202,6 +1202,8 @@ impl Typesetter {
             return Some(slot);
         }
         let path = if std::path::Path::new(name).is_absolute() { Some(std::path::PathBuf::from(name)) } else { scene_picture(name).or_else(|| crate::platform::icon(name)) }?;
+        // A video is its first picture: made once and kept (`picture::still_or_same`).
+        let path = crate::picture::still_or_same(&path);
         let (px, big) = self.image_px(Some(&path), size, LIVE_BUDGET);
         if big {
             let px = self.picture_px(&path, px);

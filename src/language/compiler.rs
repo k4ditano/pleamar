@@ -3794,6 +3794,8 @@ impl<'a> Compiler<'a> {
                         let written = std::path::PathBuf::from(c.string()?);
                         let dir = self.dirs.get(n.line / super::PER_FILE);
                         let path = match dir { Some(k) if written.is_relative() => k.join(written), _ => written };
+                        // A video is its first picture, as a still (`picture::still_or_same`).
+                        let path = crate::picture::still_or_same(&path);
                         // And by its name, for a live image that says it (a model's `image` field).
                         super::inputs::scene_picture(&name, std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()));
                         ImageSource::File(path)
