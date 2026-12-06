@@ -436,7 +436,7 @@ impl<'a> Compiler<'a> {
             zblock, rules: _, errors: _, declared: _, noting: _, scratch: _, resolved_name: _, symbols, used: _, current_class, scopes, components: _, copies: _,
             let_props: _, copy_props: _, later_copy, twins: _, bound: _, bound_twins: _, effects_depth, in_slot, last_size, imposed_measure, pending_keyboard: _, prop_sites: _, under,
             image_sites: _, arrays: _, elements: _, hoisted: _, in_hoisted, hoisting, top: _, rows: _, inner_cut: _, fold_scope, turns: _, folds: _, page_defs: _,
-            page_of_file: _, page_names: _, page_parts: _, page_reach: _, open_pages: _, stamps: _,
+            page_of_file: _, page_names: _, page_parts: _, page_reach: _, open_pages: _, stamps: _, bound_by_read: _,
         } = self;
         let flags = format!(
             "{:?}",

@@ -1,0 +1,61 @@
+// expect: ok
+// A scene copied per monitor (`screens: each max 2`): each copy makes its own of the big
+// `let`s that read what it follows. A `let` is made again when a property it reads is
+// followed — and not once more for every follow of any property, which is what the copy
+// pass used to do: it rebuilt every `let` that read anything already followed, on every
+// follow. See `a_copy_rebuilds_only_the_lets_that_read_what_it_follows`.
+language 0.1
+scene Copies {
+    surface { screens: each max 2; anchor: top_left; margin: 0 }
+
+    prop common = 0 ~calm
+    prop s0 = 0 ~calm
+    prop s1 = 0 ~calm
+    prop s2 = 0 ~calm
+    prop s3 = 0 ~calm
+    prop s4 = 0 ~calm
+    prop s5 = 0 ~calm
+    prop s6 = 0 ~calm
+    prop s7 = 0 ~calm
+    prop s8 = 0 ~calm
+    prop s9 = 0 ~calm
+
+    // Each one reads `common` (followed first) and two properties of its own: more than
+    // the eight nodes from which a `let` is computed once, in a property (`computed_once`).
+    let big0 = common * 1 + s0 * 2 + common * 3 + s1 * 4 + common * 5 + s2 * 6
+    let big1 = common * 1 + s1 * 2 + common * 3 + s2 * 4 + common * 5 + s3 * 6
+    let big2 = common * 1 + s2 * 2 + common * 3 + s3 * 4 + common * 5 + s4 * 6
+    let big3 = common * 1 + s3 * 2 + common * 3 + s4 * 4 + common * 5 + s5 * 6
+    let big4 = common * 1 + s4 * 2 + common * 3 + s5 * 4 + common * 5 + s6 * 6
+    let big5 = common * 1 + s5 * 2 + common * 3 + s6 * 4 + common * 5 + s7 * 6
+    let big6 = common * 1 + s6 * 2 + common * 3 + s7 * 4 + common * 5 + s8 * 6
+    let big7 = common * 1 + s7 * 2 + common * 3 + s8 * 4 + common * 5 + s9 * 6
+    let big8 = common * 1 + s8 * 2 + common * 3 + s9 * 4 + common * 5 + s0 * 6
+    let big9 = common * 1 + s9 * 2 + common * 3 + s0 * 4 + common * 5 + s1 * 6
+
+    // Every property each copy follows on its own, `common` first: after it, all ten `let`s
+    // read something followed, so the old pass made all ten again on each of the ten follows
+    // left.
+    follow common = 1
+    follow s0 = 1
+    follow s1 = 1
+    follow s2 = 1
+    follow s3 = 1
+    follow s4 = 1
+    follow s5 = 1
+    follow s6 = 1
+    follow s7 = 1
+    follow s8 = 1
+    follow s9 = 1
+
+    zone box z0 { at: big0, 10; size: 2, 2; label: "z0" }
+    zone box z1 { at: big1, 20; size: 2, 2; label: "z1" }
+    zone box z2 { at: big2, 30; size: 2, 2; label: "z2" }
+    zone box z3 { at: big3, 40; size: 2, 2; label: "z3" }
+    zone box z4 { at: big4, 50; size: 2, 2; label: "z4" }
+    zone box z5 { at: big5, 60; size: 2, 2; label: "z5" }
+    zone box z6 { at: big6, 70; size: 2, 2; label: "z6" }
+    zone box z7 { at: big7, 80; size: 2, 2; label: "z7" }
+    zone box z8 { at: big8, 90; size: 2, 2; label: "z8" }
+    zone box z9 { at: big9, 100; size: 2, 2; label: "z9" }
+}

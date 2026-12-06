@@ -1452,6 +1452,31 @@ scene W {
     }
 
     #[test]
+    fn a_copy_rebuilds_only_the_lets_that_read_what_it_follows() {
+        // The copy pass makes a `let` again when a property it reads is followed on its own.
+        // Before this fix it made every `let` that read anything already followed again, on
+        // every follow: with ten `let`s that read a common property, that was ten rebuilds
+        // per follow instead of one per `let` and property
+        // (`tests/copies-rebuild-their-own-once.plm`).
+        super::compiler::reset_twin_rebuilds();
+        let (_scene, _) = super::read_file(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/copies-rebuild-their-own-once.plm")).unwrap();
+        let made = super::compiler::twin_rebuilds();
+        assert!(made > 0, "the scene has to go through the copy pass");
+        // The second copy follows `common` and the ten `s*`; each of the ten `let`s reads
+        // `common` and three of the `s*`, so each is made again once per property it reads
+        // that is followed: ten `let`s times four properties, forty. Before this fix it was
+        // eleven follows times ten `let`s, a hundred and ten.
+        assert_eq!(made, 40, "the copy pass made the scene's `let`s again {made} times: it is making all of them again on every follow");
+    }
+
+    #[test]
+    fn a_scene_without_copies_rebuilds_nothing() {
+        super::compiler::reset_twin_rebuilds();
+        let (_scene, _) = super::read_file(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/agent.plm")).unwrap();
+        assert_eq!(super::compiler::twin_rebuilds(), 0, "a scene without copies has nothing to rebuild");
+    }
+
+    #[test]
     fn a_zone_above_the_follow_it_reads_reads_its_copys_own() {
         // pleamar#182: on the second monitor the tab, written above `follow vis.$screen`,
         // read the scene's `vis.1`, never followed there, and never came out.
