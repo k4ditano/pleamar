@@ -156,7 +156,7 @@ pub fn grow_rows(scene: &Scene, count_of: &dyn Fn(&RowsMade) -> usize, to_render
     let mut more: Vec<(String, usize)> = Vec::new();
     for r in &scene.rows.cut {
         let count = count_of(r);
-        // A model's own list asks for more when it nears the end of its rows (three quarters), so
+        // A model's own list asks for more when it nears the end of its rows (seven eighths), so
         // they are made before it needs them. A list inside a record (`said.3.opts`) is asked for
         // in every record (`said.*.opts`): growing every record's ahead would cost too much for
         // what is mostly empty, so only one that goes past them asks.
@@ -1716,11 +1716,11 @@ scene Headed {
         let (to_render, from_rows) = std::sync::mpsc::channel();
         let (to_logic, logic) = std::sync::mpsc::channel();
         // Not near their end yet: nothing.
-        let near = (first * 3).div_ceil(4);
+        let near = (first * 7).div_ceil(8);
         facts[lazy.rows.cut[0].count.0 as usize] = (near - 1) as f32;
         super::grow_rows(&lazy, &|r| facts[r.count.0 as usize] as usize, &to_render, &to_logic);
         assert!(from_rows.recv_timeout(std::time::Duration::from_millis(300)).is_err());
-        // Near their end (three quarters): read again with more before it goes past them.
+        // Near their end (seven eighths): read again with more before it goes past them.
         facts[lazy.rows.cut[0].count.0 as usize] = near as f32;
         super::grow_rows(&lazy, &|r| facts[r.count.0 as usize] as usize, &to_render, &to_logic);
         let grown = match from_rows.recv_timeout(std::time::Duration::from_secs(60)) {
