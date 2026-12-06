@@ -179,6 +179,11 @@ pub fn grow_rows(scene: &Scene, count_of: &dyn Fn(&RowsMade) -> usize, to_render
         {
             let _turn = READING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let t0 = std::time::Instant::now();
+            // `PLEAMAR_ROWS_SLOW_MS`: the reading takes that much longer, as a big scene's does
+            // (seconds): for the films that check nothing on screen waits for it.
+            if let Some(ms) = std::env::var("PLEAMAR_ROWS_SLOW_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
             match read_noted(&path) {
                 Ok((mut e, _)) => {
                     e.shrink();

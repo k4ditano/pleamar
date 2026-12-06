@@ -1,0 +1,30 @@
+// expect: ok
+language 0.14
+// Two big lists past the rows made at first (`language::rows`): while the scene is read again
+// with more, what is said of the rows on screen is drawn at once (`tests/rows_grow_live.rs`).
+// Left, a keyed chat of 40 records that grows to 120: a row turned red, a row folded open.
+// Right, a window the layout works out (`view:`, the logic sends the slice from `wl.first`),
+// a slice of 40 that becomes 100: scrolled, the slice that comes is drawn (every twentieth record red).
+scene RowsLive {
+    surface { size: 300, 400 }
+    model items max 200 { id: number; hot: bool; open: bool }
+    model win max 200 { mark: bool }
+    event grow ->
+    event hot ->
+    event fold ->
+    event jump
+    box { from: 0, 0; size: 300, 400; color: #000000 }
+    column chat { at: 10, 10; view: 140, 380; gap: 2
+        for it in items key it.id {
+            box { size: 140, if(it.open, 40, 16); color: if(it.hot, #ff0000, #3050a0) }
+        }
+    }
+    column wl { at: 160, 10; view: 130, 380; gap: 0; step: 20
+        for r in win {
+            group { size: 130, 20
+                box { from: 0, 1; size: 130, 18; color: if(r.mark, #ff0000, #30a050) }
+            }
+        }
+    }
+    on jump { wl.scroll: 400 }
+}
