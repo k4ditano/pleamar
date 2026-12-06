@@ -143,9 +143,10 @@ static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// A reading with more rows is on its way.
 static GROWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// After the render takes in what arrived: if a list went past the rows its `for`s made
-/// (`Scene::rows`), the scene is read again with more on a thread of its own and sent as a
-/// saved one is. What has a name carries on (`render`'s `ToRender::Scene`); rows made are kept.
+/// After the render takes in what arrived: if a list nears the end of the rows its `for`s made
+/// (`Scene::rows`; a list inside a record, if it went past them), the scene is read again with
+/// more on a thread of its own and sent as a saved one is. What has a name carries on
+/// (`render`'s `ToRender::Scene`); rows made are kept. Nothing waits for it meanwhile.
 /// `count_of` says how many records each list has now (its `count`, or what is held of it).
 pub fn grow_rows(scene: &Scene, count_of: &dyn Fn(&RowsMade) -> usize, to_render: &Sender<ToRender>, to_logic: &Sender<Event>) {
     if scene.rows.path.is_empty() {
@@ -155,9 +156,13 @@ pub fn grow_rows(scene: &Scene, count_of: &dyn Fn(&RowsMade) -> usize, to_render
     let mut more: Vec<(String, usize)> = Vec::new();
     for r in &scene.rows.cut {
         let count = count_of(r);
-        if count > r.made {
-            // A list inside a record (`said.3.opts`) is asked for in every record (`said.*.opts`).
-            let rows = if r.asked == r.model { crate::language::rows::grown(r.made, count, r.capacity) } else { crate::language::rows::grown_inner(r.made, count, r.capacity) };
+        // A model's own list asks for more when it nears the end of its rows (three quarters), so
+        // they are made before it needs them. A list inside a record (`said.3.opts`) is asked for
+        // in every record (`said.*.opts`): growing every record's ahead would cost too much for
+        // what is mostly empty, so only one that goes past them asks.
+        let own = r.asked == r.model;
+        if if own { crate::language::rows::near_its_end(r.made, count) } else { count > r.made } {
+            let rows = if own { crate::language::rows::grown(r.made, count, r.capacity) } else { crate::language::rows::grown_inner(r.made, count, r.capacity) };
             // Asked for already (its reading is on its way, or failed): not again.
             if crate::language::rows::wanted(path, &r.asked) < rows {
                 match more.iter_mut().find(|(m, _)| *m == r.asked) {
@@ -1710,11 +1715,13 @@ scene Headed {
         let mut facts: Vec<f32> = lazy.facts.iter().map(|f| f.1).collect();
         let (to_render, from_rows) = std::sync::mpsc::channel();
         let (to_logic, logic) = std::sync::mpsc::channel();
-        // Not past them yet: nothing.
-        facts[lazy.rows.cut[0].count.0 as usize] = first as f32;
+        // Not near their end yet: nothing.
+        let near = (first * 3).div_ceil(4);
+        facts[lazy.rows.cut[0].count.0 as usize] = (near - 1) as f32;
         super::grow_rows(&lazy, &|r| facts[r.count.0 as usize] as usize, &to_render, &to_logic);
         assert!(from_rows.recv_timeout(std::time::Duration::from_millis(300)).is_err());
-        facts[lazy.rows.cut[0].count.0 as usize] = (first + 1) as f32;
+        // Near their end (three quarters): read again with more before it goes past them.
+        facts[lazy.rows.cut[0].count.0 as usize] = near as f32;
         super::grow_rows(&lazy, &|r| facts[r.count.0 as usize] as usize, &to_render, &to_logic);
         let grown = match from_rows.recv_timeout(std::time::Duration::from_secs(60)) {
             Ok(crate::scene::ToRender::Scene(e)) => e,
@@ -1723,7 +1730,10 @@ scene Headed {
         assert!(matches!(logic.try_recv(), Ok(crate::scene::Event::NewScene(..))));
         assert!(grown.rows.grown);
         let made: Vec<(&str, usize)> = grown.rows.cut.iter().map(|r| (r.model.as_str(), r.made)).collect();
-        assert_eq!(made, vec![("said", crate::language::rows::grown(first, first + 1, 100)), ("dots", first)]);
+        // `said` (100 records) grew by a step that is most of it: all of it, so it is no longer cut.
+        assert_eq!(crate::language::rows::grown(first, near, 100), 100);
+        assert_eq!(made, vec![("dots", first)]);
+        assert_eq!(grown.zones.iter().filter(|z| z.id.starts_with("hit#")).count(), 100);
         // Asked once: the same facts again ask for nothing more.
         super::grow_rows(&lazy, &|r| facts[r.count.0 as usize] as usize, &to_render, &to_logic);
         assert!(from_rows.recv_timeout(std::time::Duration::from_millis(300)).is_err());

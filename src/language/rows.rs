@@ -8,6 +8,13 @@
 //! saved scene is: what has a name (properties, facts, texts, zones) carries on. Rows made are
 //! never let go: a list that was long once is ready to be long again.
 //!
+//! The scene is read again when a list reaches three quarters of its rows (`near_its_end`), not
+//! when it goes past them, and by big steps (`grown`): a big scene takes seconds to read (ola's,
+//! 1.3–6 s), and growing ahead its new rows are there before the list needs them. Meanwhile
+//! nothing waits: what is said of the list goes in as it comes, the rows made take it at once,
+//! and the records past them (whose facts and texts are already the model's) are drawn when the
+//! scene with more arrives.
+//!
 //! A scene made with fewer rows is the same scene while its lists do not go past them: a row
 //! past `count` is not there (`show`, its zones and its rules asleep), so it was only memory.
 //! `PLEAMAR_ROWS=all` makes every row, as before (the same compiled scene: what
@@ -141,10 +148,23 @@ pub fn shape(list: &str) -> Option<String> {
     parts.contains(&"*").then(|| parts.join("."))
 }
 
-/// How many rows to make when a list of `count` records outgrew `made`: room to grow
-/// (twice, or sixteen more), never more than the model holds.
+/// Whether a model's own list of `count` records, with `made` rows, asks for more already: it
+/// reached three quarters of them. Read again before it goes past them, the list never shows
+/// fewer rows than it has while it grows a little at a time (a chat, a page loaded as it is
+/// scrolled), and a big scene's reading again (seconds) is not waited for.
+pub fn near_its_end(made: usize, count: usize) -> bool {
+    count * 4 >= made * 3
+}
+
+/// How many rows to make when a list of `count` records reached three quarters of `made`
+/// (`near_its_end`): twice as many, again until `count` is far from their end, and the model's
+/// `max` once that is two thirds of it or less (one reading more would not be worth it).
 pub fn grown(made: usize, count: usize, capacity: usize) -> usize {
-    (made * 2).max(count + 16).min(capacity)
+    let mut rows = made.max(1) * 2;
+    while near_its_end(rows, count) {
+        rows *= 2;
+    }
+    if rows * 3 >= capacity * 2 { capacity } else { rows.min(capacity) }
 }
 
 /// The same for a list inside a record, whose `max` is small: twice, or as many as it has.
@@ -156,9 +176,15 @@ pub fn grown_inner(made: usize, count: usize, capacity: usize) -> usize {
 mod tests {
     #[test]
     fn rows_grow_with_room_and_never_past_the_model() {
+        assert!(!super::near_its_end(48, 35) && super::near_its_end(48, 36));
+        assert_eq!(super::grown(48, 36, 160), 96);
         assert_eq!(super::grown(48, 49, 160), 96);
+        // Two thirds of the model or more: all of it.
+        assert_eq!(super::grown(96, 72, 160), 160);
         assert_eq!(super::grown(96, 150, 160), 160);
-        assert_eq!(super::grown(48, 120, 600), 136);
+        assert_eq!(super::grown(48, 120, 600), 192);
+        assert_eq!(super::grown(192, 150, 600), 384);
+        assert_eq!(super::grown(384, 300, 600), 600);
     }
 
     #[test]

@@ -526,12 +526,10 @@ pub fn run(
     // not found again by name. For its first frames they are where they go, not travelling
     // from 0: the list stays as it was, and the rows that came are already in their places.
     let mut settle_made: Option<(Vec<bool>, u32)> = None;
-    // What the logic said of a list that went past its rows, held until the scene with more
-    // rows comes (or 10 s): the scene in place cannot show it, and with it the list was drawn
-    // empty until then. The models held, the count each one asks for, and since when.
-    let mut rows_held: Vec<ToRender> = Vec::new();
-    let mut rows_holding: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut rows_since: Option<Instant> = None;
+    // A list's `count` or `total` said past the rows its scene made (`language::rows`), by its
+    // name: the scene in place is given the rows it has (`rows_count`), and this, what was said,
+    // when the scene with more rows comes.
+    let mut rows_over: std::collections::HashMap<&'static str, f32> = std::collections::HashMap::new();
     let mut rule_index = RuleIndex::default();
     // Facts and texts by their name, for what the logic and the outside say.
     let mut names = NameIndex::default();
@@ -1073,48 +1071,13 @@ pub fn run(
         // press is the zone's under where it was pressed, the moving and what
         // follows it, the next round's.
         let mut pressed = false;
-        // A list that goes past the rows its scene made (`language::rows`): what is said of it
-        // waits, in its order, for the scene read again with more rows, and goes in right after it.
-        if !scene.rows.cut.is_empty() || !rows_held.is_empty() {
-            let of_model = |m: &ToRender, model: &str| match m {
-                ToRender::Fact(n, _) | ToRender::Text(n, _) => n.len() > model.len() && n.starts_with(model) && n.as_bytes()[model.len()] == b'.',
-                _ => false,
-            };
-            match incoming.iter().position(|m| matches!(m, ToRender::Scene(_))) {
-                Some(at) if !rows_held.is_empty() => {
-                    incoming.splice(at + 1..at + 1, rows_held.drain(..));
-                    rows_holding.clear();
-                    rows_since = None;
-                }
-                Some(_) => {}
-                None if rows_since.is_some_and(|t| crate::clock::since(t) > Duration::from_secs(10)) => {
-                    eprintln!("rows   · the scene with more rows did not come: what the list said goes in as it is");
-                    incoming.splice(0..0, rows_held.drain(..));
-                    rows_holding.clear();
-                    rows_since = None;
-                }
-                None => {
-                    // A list's `count` said past its rows (`said.count`, or a record's list:
-                    // `said.3.opts.count`): that list is held from now on.
-                    for m in &incoming {
-                        let ToRender::Fact(n, v) = m else { continue };
-                        let Some(&i) = n.strip_suffix(".count").and_then(|list| scene.rows.lists.get(list)) else { continue };
-                        let r = &scene.rows.cut[i];
-                        let asked = v.max(0.0) as usize;
-                        if asked > r.made || rows_holding.contains_key(&r.model) {
-                            let e = rows_holding.entry(r.model.clone()).or_insert(0);
-                            *e = (*e).max(asked);
-                        }
-                    }
-                    if !rows_holding.is_empty() {
-                        let (mine, rest): (Vec<ToRender>, Vec<ToRender>) = std::mem::take(&mut incoming).into_iter().partition(|m| rows_holding.keys().any(|model| of_model(m, model)));
-                        rows_held.extend(mine);
-                        incoming = rest;
-                        rows_since.get_or_insert_with(crate::clock::now);
-                    }
-                }
-            }
-        }
+        // A list that goes past the rows its scene made (`language::rows`) is not held while the
+        // scene is read again with more: what is said of it goes in as it comes. The rows made
+        // take it at once (a row's text, a fold, a window's slice scrolled), the records past
+        // them have their facts and texts already (every record's are the model's) and are drawn
+        // when the scene with more rows arrives, which carries them by name. Only its `count` and
+        // `total` are given as the rows made until then (`rows_over`). Held, the list stood still while the
+        // scene was read again: seconds, on a big scene.
         if timing {
             for m in &incoming {
                 let kind = match m {
@@ -1328,6 +1291,12 @@ pub fn run(
                     // instructions with their sums) took a quarter of a second here, on the thread that paints.
                     let grown = fresh.rows.grown;
                     let gone = std::mem::replace(&mut scene, fresh);
+                    // A list's `count` or `total` said past the rows of the scene that was: this one may have them.
+                    for (name, v) in std::mem::take(&mut rows_over) {
+                        if let Some(i) = names.fact(&scene, name) {
+                            facts[i] = rows_count(&scene, name, v, &mut rows_over);
+                        }
+                    }
                     // Or kept, to be given back if its files say the same again (`from_file::keep`).
                     let _ = std::thread::Builder::new().name("old scene".into()).spawn(move || crate::scenes::from_file::keep(gone));
                     if !grown {
@@ -1657,6 +1626,7 @@ pub fn run(
                 },
                 ToRender::Fact(name, v) => match names.fact(&scene, name) {
                     Some(i) if name == "drag.over" && v == 0.0 && !drops.is_empty() => over_later = Some(i),
+                    Some(i) if !scene.rows.cut.is_empty() => facts[i] = rows_count(&scene, name, v, &mut rows_over),
                     Some(i) => facts[i] = v,
                     None => eprintln!("render · I don't know the fact '{name}'"),
                 },
@@ -2461,9 +2431,10 @@ pub fn run(
         // A list went past the rows its `for`s made (`language::rows`): the scene is read
         // again with more, and comes back as a `ToRender::Scene`.
         if !scene.rows.cut.is_empty() {
+            // What was said of its `count`, not the rows made the scene is given (`rows_over`).
             let count_of = |r: &crate::scene::RowsMade| {
-                let said = facts.get(r.count.0 as usize).copied().unwrap_or(0.0).max(0.0) as usize;
-                if rows_holding.is_empty() { said } else { said.max(rows_holding.get(&r.model).copied().unwrap_or(0)) }
+                let said = scene.facts.get(r.count.0 as usize).and_then(|f| rows_over.get(f.0)).copied();
+                said.or_else(|| facts.get(r.count.0 as usize).copied()).unwrap_or(0.0).max(0.0) as usize
             };
             crate::scenes::from_file::grow_rows(&scene, &count_of, &op.to_self, &to_logic);
         }
@@ -10584,6 +10555,30 @@ pub(crate) fn double_click() -> Duration {
 /// Whether this press of the left button on zone `k` is the second of a pair (`on double`): on
 /// the same zone as the one before, soon after it and close to it, as a double click is taken on
 /// a text (`double_click`, 5 px). The pair is spent: a third press starts another.
+/// What the scene in place is given of a fact, `name`, said `v`: a list's `count` or `total` past
+/// the rows its scene made (`language::rows`) is given as those rows, and what was said kept in
+/// `over` until the scene with more rows comes. The list stays as long as the rows it has: what is
+/// laid out by them —a window the layout works out, whose length and `first` go by its `total`; a
+/// `wrap` grid's lines— reached past them, and its end was drawn empty (`stick: end`) until then.
+fn rows_count(scene: &Scene, name: &'static str, v: f32, over: &mut std::collections::HashMap<&'static str, f32>) -> f32 {
+    let made = name
+        .strip_suffix(".count")
+        .or_else(|| name.strip_suffix(".total"))
+        .and_then(|list| scene.rows.lists.get(list))
+        .map(|&k| scene.rows.cut[k].made as f32);
+    match made {
+        Some(made) if v > made => {
+            over.insert(name, v);
+            made
+        }
+        Some(_) => {
+            over.remove(name);
+            v
+        }
+        None => v,
+    }
+}
+
 /// A scene read again with more rows (`language::rows`), before its first frame: what is bound
 /// is computed, and what the compiler made (`made`) is put where its follow or its list's places
 /// send it, a few times over for what reads what. Otherwise those start at 0: the list's sums and

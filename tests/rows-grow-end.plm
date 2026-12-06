@@ -1,0 +1,31 @@
+// expect: ok
+language 0.14
+// Two lists stuck to their end that grow past the rows made while the scene is read again with
+// more (`tests/rows_grow_live.rs`): keyed (left) and not (right, a window the layout works out,
+// whose length goes by its `total`). 30 records, 60, 100, 20 more before the first, 180.
+scene RowsEnd {
+    surface { size: 320, 300 }
+    model said max 200 { id: number; n: number }
+    model plain max 200 { n: number }
+    event g1 ->
+    event g2 ->
+    event g3 ->
+    event pre ->
+    box { from: 0, 0; size: 320, 300; color: #000000 }
+    column chat { at: 10, 10; view: 140, 280; gap: 2; stick: end
+        for m in said key m.id {
+            group { size: 140, 16
+                box { from: 0, 0; size: 140, 16; color: rgb(0.2, 0.3 + mod(m.n, 5) * 0.12, 0.7) }
+                text "{m.n, 0}" { at: 70, 8; anchor: center; size: 11; color: #ffffff }
+            }
+        }
+    }
+    column flat { at: 170, 10; view: 140, 280; gap: 2; stick: end
+        for p in plain {
+            group { size: 140, 16
+                box { from: 0, 0; size: 140, 16; color: rgb(0.7, 0.3 + mod(p.n, 5) * 0.12, 0.2) }
+                text "{p.n, 0}" { at: 70, 8; anchor: center; size: 11; color: #ffffff }
+            }
+        }
+    }
+}
