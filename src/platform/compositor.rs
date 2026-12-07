@@ -396,7 +396,16 @@ pub fn command(name: &str, args: &[SysValue]) -> Result<(), String> {
     };
     let control = CONTROL.get().ok_or("there are no workspaces that count here")?;
     let e = control.state.lock().unwrap();
-    let found = e.workspaces.iter().find(|(_, x)| x.number == *n as i64).map(|(k, _)| *k);
+    // A compositor that numbers each monitor's workspaces from 1 (Umbriel, say) has one workspace `n` per monitor: the
+    // one meant is that of the monitor with the keyboard, the one the last activated window is on (it stays when the
+    // workspace it was on goes out of view, which is exactly when this is asked).
+    let here = e.toplevels.values().max_by_key(|t| t.activated_at).map(|t| t.monitor.as_str()).unwrap_or("");
+    let found = e
+        .workspaces
+        .iter()
+        .filter(|(_, x)| x.number == *n as i64)
+        .max_by_key(|(_, x)| u8::from(x.monitor == here))
+        .map(|(k, _)| *k);
     let (Some(k), Some(m)) = (found, e.manager.clone()) else { return Err(format!("there is no workspace {n}")) };
     let Some(h) = e.handles.get(&k) else { return Err(format!("workspace {n} is gone")) };
     h.activate();
