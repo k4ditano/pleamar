@@ -394,6 +394,9 @@ pub fn command(name: &str, args: &[SysValue]) -> Result<(), String> {
     let ("workspaces.focus", [SysValue::Num(n)]) = (name, args) else {
         return Err(format!("this compositor cannot do '{name}'"));
     };
+    // Opened here if nothing has yet: with Umbriel the `workspaces` service reads its own command line
+    // (`umbriel`), and a scene that has no `window` service never opened this connection.
+    start().ok_or("there are no workspaces that count here")?;
     let control = CONTROL.get().ok_or("there are no workspaces that count here")?;
     let e = control.state.lock().unwrap();
     // A compositor that numbers each monitor's workspaces from 1 (Umbriel, say) has one workspace `n` per monitor: the

@@ -101,6 +101,8 @@ pub fn service(name: &str, notify: Box<dyn Fn(SysValue) + Send>) -> bool {
                 if let Some(out) = child.stdout.take() {
                     for line in BufReader::new(out).lines().map_while(Result::ok) {
                         let Some(value) = reported(&line) else { continue };
+                        // It answered: the next time it goes, the wait starts short again.
+                        wait = 1;
                         let fingerprint = format!("{value:?}");
                         if fingerprint != last {
                             last = fingerprint;
@@ -114,7 +116,8 @@ pub fn service(name: &str, notify: Box<dyn Fn(SysValue) + Send>) -> bool {
                 // on screen as if it were the current one.
                 std::thread::sleep(std::time::Duration::from_secs(wait));
                 wait = (wait * 2).min(30);
-                let Ok(next) = subscribe() else { return };
+                // `umbriel` not there for a moment (an update, say): tried again later, not given up on.
+                let Ok(next) = subscribe() else { continue };
                 child = next;
             }
         })
