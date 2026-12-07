@@ -160,6 +160,14 @@ fn start_service(from: &str, name: &str, notify: Box<dyn Fn(SysValue) + Send>) -
     if hyprland::is_present() && std::env::var_os("PLEAMAR_GENERIC").is_none() {
         return hyprland::service(name, notify);
     }
+    // Umbriel says how many windows each of its workspaces holds, which
+    // `ext-workspace` (below) does not. It only answers for the workspaces:
+    // the generic path still serves every other service and every other
+    // compositor.
+    #[cfg(target_os = "linux")]
+    if name == "workspaces" && umbriel::is_present() {
+        return umbriel::service(name, notify);
+    }
     // Any other Wayland: the protocols everyone understands.
     #[cfg(target_os = "linux")]
     if matches!(name, "window" | "workspaces") {
@@ -1919,6 +1927,8 @@ mod desktop;
 pub(crate) use desktop::spawn_detached;
 #[cfg(target_os = "linux")]
 mod hyprland;
+#[cfg(target_os = "linux")]
+mod umbriel;
 #[cfg(target_os = "linux")]
 mod mpris;
 #[cfg(target_os = "linux")]
