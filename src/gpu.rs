@@ -202,6 +202,10 @@ pub struct DrawList {
     /// which instructions (see `ShapeMemo`).
     shape_memo: Vec<Option<Box<ShapeMemo>>>,
     shape_memo_for: (usize, usize),
+    /// Each `markdown:` text as it was last read, by instruction: what it said and how it was
+    /// asked, and what came out. Read again only when that changes, not on every frame (a long
+    /// answer with a table cost its reading on each frame of a scroll).
+    md_memo: Vec<Option<Box<MdMemo>>>,
     /// While the scene captures, the pilot light pleamar draws over it (see `Pilot`).
     pub pilot: Option<Pilot>,
 }
@@ -1474,6 +1478,24 @@ impl DrawList {
     pub fn new_scene(&mut self) {
         self.copy_key = None;
         self.shape_memo.clear();
+        self.md_memo.clear();
+    }
+
+    /// A `markdown:` text read (see `md_memo`): the last reading of instruction `idx` when it
+    /// said the same and was asked the same way, else read now and remembered.
+    fn md_read(&mut self, idx: usize, source: &str, o: crate::markdown::Options) -> std::rc::Rc<crate::markdown::Read> {
+        let asked = (o.picture_lines, o.boxed, o.paragraph, o.list_indent);
+        if let Some(Some(m)) = self.md_memo.get(idx)
+            && m.asked == asked
+            && m.source == source
+        {
+            return m.read.clone();
+        }
+        let read = std::rc::Rc::new(crate::markdown::read(source, o));
+        if let Some(slot) = self.md_memo.get_mut(idx) {
+            *slot = Some(Box::new(MdMemo { source: source.to_owned(), asked, read: read.clone() }));
+        }
+        read
     }
 
     /// A body's shape and its fusion, from `shape_memo` if what it read the last
@@ -2607,6 +2629,8 @@ impl DrawList {
             self.shape_memo_for = instrs_id;
             self.shape_memo.clear();
             self.shape_memo.resize_with(instrs.len(), || None);
+            self.md_memo.clear();
+            self.md_memo.resize_with(instrs.len(), || None);
         }
         if !same_key {
             self.copy_key = Some(CopyKey {
@@ -3682,13 +3706,16 @@ impl DrawList {
                     // With `images:`, a picture alone on its line takes as many lines as it is tall.
                     let picture_lines = style.images.map_or(0, |h| (h / (style.px * style.line_height)).ceil().max(1.0) as u32);
                     // Pictures among its words (`![alt](where){…}`), markdown or not: each a letter of it.
-                    let (text, md_marks, md_links, md_pictures, md_code, md_blocks, md_inline) = if style.markdown {
-                        let r = crate::markdown::read(&text, crate::markdown::Options { picture_lines, boxed: style.code_block.is_some(), paragraph: style.paragraph.is_some(), list_indent: style.list_indent });
-                        (std::borrow::Cow::Owned(r.text), r.marks, r.links, r.pictures, r.code, r.blocks, r.inline)
+                    // (Read once while it says the same: see `md_memo`.)
+                    let md_read = style.markdown.then(|| self.md_read(idx, &text, crate::markdown::Options { picture_lines, boxed: style.code_block.is_some(), paragraph: style.paragraph.is_some(), list_indent: style.list_indent }));
+                    let no_inline: Vec<crate::markdown::InlinePicture>;
+                    let (text, md_marks, md_links, md_pictures, md_code, md_blocks, md_inline): (std::borrow::Cow<str>, &[(u32, u32, u8)], &[(u32, u32, String)], &[crate::markdown::Picture], &[crate::markdown::CodeBlock], &[crate::markdown::Block], &[crate::markdown::InlinePicture]) = if let Some(r) = &md_read {
+                        (std::borrow::Cow::Borrowed(r.text.as_str()), &r.marks, &r.links, &r.pictures, &r.code, &r.blocks, &r.inline)
                     } else if let Some((plain, inline)) = crate::markdown::plain_pictures(&text) {
-                        (std::borrow::Cow::Owned(plain), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), inline)
+                        no_inline = inline;
+                        (std::borrow::Cow::Owned(plain), &[], &[], &[], &[], &[], &no_inline)
                     } else {
-                        (text, Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                        (text, &[], &[], &[], &[], &[], &[])
                     };
                     // `mark from..to, …`: its bytes as they are now, on whole letters.
                     let marks: Vec<(u32, u32, Option<[f32; 3]>, u8)> = style
@@ -3715,13 +3742,13 @@ impl DrawList {
                     } else {
                         LayoutKey::marked(text.to_string(), laid, style, width.as_ref().map(|w| w.eval(c)))
                     };
-                    let key = key.paragraphed(style.paragraph.filter(|_| style.markdown)).blocked(md_blocks).pictured(&md_inline);
+                    let key = key.paragraphed(style.paragraph.filter(|_| style.markdown)).blocked(md_blocks.to_vec()).pictured(md_inline);
                     // And what is in a colour of its own: what the markdown marks, in the
                     // colours the text gives it, then each mark; where they meet, the last.
                     let mut paints: Vec<(u32, u32, [f32; 3])> = Vec::new();
                     if (0..4).any(|k| style.markdown_color(k).is_some()) {
                         use crate::markdown::{CODE, HEADING, LINK, QUOTE};
-                        for &(a, b, l) in &md_marks {
+                        for &(a, b, l) in md_marks {
                             let pick = [(CODE, 1), (LINK, 0), (HEADING, 3), (QUOTE, 2)].into_iter().find_map(|(bit, k)| (l & bit != 0).then_some(style.markdown_color(k)).flatten());
                             if let Some(col) = pick {
                                 paints.push((a, b, color(col)));
@@ -3808,12 +3835,12 @@ impl DrawList {
                                 _ => ink,
                             };
                             let left = anchor.0 == 0.0 && left_aligned;
-                            self.texts_seen.push(SeenText { at: idx, text: crate::markdown::with_alts(text, 0, &md_inline), bounds: b, ink, clipped: !seen, left, room });
+                            self.texts_seen.push(SeenText { at: idx, text: crate::markdown::with_alts(text, 0, md_inline), bounds: b, ink, clipped: !seen, left, room });
                         }
                     }
                     // Its pictures (`images:`), each in the room its lines make, as wide as the text
                     // at most, its shape kept; while one arrives, the room is empty.
-                    for (from, lines, src) in &md_pictures {
+                    for (from, lines, src) in md_pictures {
                         let (Some(first), Some(last)) = (m.lines.get(m.line_of(*from as usize)), m.lines.get(m.line_of((*from + lines - 1) as usize))) else { continue };
                         let (top, bottom) = (first.top, last.bottom);
                         let room = [x0, y0 + top, m.size.0.max(1.0), (bottom - top).max(1.0)];
@@ -3840,7 +3867,7 @@ impl DrawList {
                     // behind its head and a line round it; its «Copy» is pressed as a link is.
                     if let Some(fill) = style.code_block.as_deref().map(&color) {
                         let w = m.size.0;
-                        for b in &md_code {
+                        for b in md_code {
                             let (Some(head), Some(last)) = (m.lines.get(m.line_of(b.head as usize)), m.lines.get(m.line_of(b.end.saturating_sub(1) as usize))) else { continue };
                             // From its head's top (not above it: the line before is the text's), a little past its last line.
                             let (top, bottom, head_bottom) = (head.top, last.bottom + 4.0, head.bottom + 1.0);
@@ -3888,7 +3915,7 @@ impl DrawList {
                     }
                     // Its links, where they are, for a press on them (`on("link", …)`); and the
                     // «Copy» of its code blocks, which carry their code (see `COPY_LINK`).
-                    let md_links: Vec<(u32, u32, String)> = md_links.into_iter().chain(md_code.iter().map(|b| (b.copy.0, b.copy.1, format!("{COPY_LINK}{}", b.code)))).collect();
+                    let md_links: Vec<(u32, u32, String)> = md_links.iter().cloned().chain(md_code.iter().map(|b| (b.copy.0, b.copy.1, format!("{COPY_LINK}{}", b.code)))).collect();
                     if !md_links.is_empty() {
                         let limit = clips.iter().map(|k| k.1).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]);
                         for (from, to, href) in &md_links {
@@ -3921,7 +3948,7 @@ impl DrawList {
                                 });
                             }
                         }
-                        self.selectable.push(PlacedText { at: idx, text: text.to_owned(), layout: m.clone(), origin: (x0, y0), affine, limit, pictures: md_inline.clone() });
+                        self.selectable.push(PlacedText { at: idx, text: text.to_owned(), layout: m.clone(), origin: (x0, y0), affine, limit, pictures: md_inline.to_vec() });
                     }
                     // Its pictures among the words, each in the box its letter took: the cell of its
                     // sheet the clock is at (the first with less motion), woken for the next one.
@@ -3981,7 +4008,17 @@ impl DrawList {
                         })
                         .collect();
                     let Some(fx) = fx else {
+                        // Only the lines its clips let be seen (a long answer in a list scrolled, a
+                        // row far from the screen): the letters cut out would make no element, and
+                        // working each out cost as much as drawing them, on every frame.
+                        let (top, bottom) = match clips.iter().map(|k| k.1).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]) {
+                            Some(l) if affine.m[1] == 0.0 && affine.m[2] == 0.0 && affine.m[3] > 0.0 => ((l[1] - 2.0 - affine.t[1]) / affine.m[3] - y0, (l[3] + 2.0 - affine.t[1]) / affine.m[3] - y0),
+                            _ => (f32::MIN, f32::MAX),
+                        };
                         for g in &m.glyphs {
+                            if g.rect[1] > bottom || g.rect[1] + g.rect[3] < top {
+                                continue;
+                            }
                             let d = [x0 + g.rect[0], y0 + g.rect[1], g.rect[2], g.rect[3]];
                             self.sprite(d, g.uv, a, if g.colored { None } else { Some(tint(g)) }, true, false, affine, &clips);
                         }
@@ -4704,6 +4741,13 @@ pub struct Early {
     instance: std::sync::mpsc::Receiver<wgpu::Instance>,
     wants: std::sync::mpsc::Sender<Wants>,
     card: std::thread::JoinHandle<Option<EarlyCard>>,
+}
+
+/// A `markdown:` text's last reading (see `DrawList::md_memo`).
+struct MdMemo {
+    source: String,
+    asked: (u32, bool, bool, usize),
+    read: std::rc::Rc<crate::markdown::Read>,
 }
 
 /// What `Early` made, and for `PLEAMAR_TIMING` how long choosing the card took and when it was ready.
