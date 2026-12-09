@@ -1063,6 +1063,9 @@ struct Reloc<'c, 'a> {
     /// Ids from before it, already carried (by kind: property, fact, text).
     carried: [HashMap<u32, u32>; 3],
     failed: Option<String>,
+    /// The names that carry something of the row, as carried (`name`): a row's scopes repeat
+    /// the same ones child after child.
+    named: std::cell::RefCell<HashMap<String, String>>,
 }
 
 impl<'c, 'a> Reloc<'c, 'a> {
@@ -1086,6 +1089,7 @@ impl<'c, 'a> Reloc<'c, 'a> {
             carried: Default::default(),
             marks: [format!("#{}{}", u.row.var, u.row.k), format!("{}.{}", u.row.model, u.row.k), format!("#{}{}", to.var, to.k), format!("{}.{}", to.model, to.k)],
             failed: None,
+            named: Default::default(),
         }
     }
 
@@ -1098,7 +1102,16 @@ impl<'c, 'a> Reloc<'c, 'a> {
     // `#Chip77`), which are shifted to where the counter is now.
 
     fn name(&self, s: &str) -> String {
-        carry_name(s, &self.marks, &self.counters, self.src.copies, self.dst.copies)
+        // One that carries nothing of the row (as `carry_name` tells at once) is itself.
+        if !s.contains(['#', '\u{b7}']) && !s.contains(self.marks[1].as_str()) {
+            return s.to_owned();
+        }
+        if let Some(n) = self.named.borrow().get(s) {
+            return n.clone();
+        }
+        let n = carry_name(s, &self.marks, &self.counters, self.src.copies, self.dst.copies);
+        self.named.borrow_mut().insert(s.to_owned(), n.clone());
+        n
     }
 
     fn sname(&self, s: &'static str) -> &'static str {
