@@ -3452,6 +3452,11 @@ impl Spring {
     pub const GLIDE_RATE: f32 = 3.5;
     pub const GLIDE: Spring = Spring { stiffness: Self::GLIDE_RATE * Self::GLIDE_RATE, damping: 2.0 * Self::GLIDE_RATE };
 
+    /// Whether it is a list's glide after a fling.
+    pub fn is_glide(&self) -> bool {
+        self.stiffness == Self::GLIDE.stiffness
+    }
+
     pub fn is_instant(&self) -> bool {
         self.stiffness.is_infinite()
     }

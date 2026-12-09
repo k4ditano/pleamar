@@ -676,6 +676,12 @@ pub fn run(
     let mut drag: Option<(usize, (f32, f32), Instant)> = None;
     // Since the press, the pointer has gone `DRAG_SLOP` from it.
     let mut drag_far = false;
+    // The press caught a list still gliding after a fling: it only stops it, as a hand on a moving
+    // list does —no zone under it is pressed, held or let go—, though it can carry the list on.
+    let mut caught_glide = false;
+    // Where the pointer last was while it was somewhere: a finger lifted says where it went up and
+    // that it is gone in the same round, and the drag that ends there is measured to that point.
+    let mut pointer_seen: Option<(f32, f32)> = None;
     // The list with `view:` the wheel is turning, while it turns (`wheel_list`).
     let mut wheel_latch: Option<WheelLatch> = None;
     // While dragging: when and how far (`drag.dx`, `drag.dy`) the pointer was at each frame it moved, the last
@@ -1827,6 +1833,7 @@ pub fn run(
                 ToRender::PointerOn(p, by) => {
                     let p = unzoomed(&sheets, p);
                     pointer = Some(p);
+                    pointer_seen = Some(p);
                     real_pointer = Some(p);
                     carried = by;
                     last_activity = crate::clock::now();
@@ -1835,6 +1842,9 @@ pub fn run(
                     let p = p.map(|p| unzoomed(&sheets, p));
                     pointer = p;
                     real_pointer = p;
+                    if p.is_some() {
+                        pointer_seen = p;
+                    }
                     if p.is_some() {
                         carried = (0.0, 0.0);
                     }
@@ -3376,6 +3386,12 @@ pub fn run(
         let mut doubled: Option<usize> = None;
         // A drag let go with speed: the zone pressed, where, and how fast the pointer went (px/s).
         let mut thrown: Option<(usize, (f32, f32), (f32, f32))> = None;
+        // A drag let go this round: where it was pressed and where it went up. `drag.dx` and
+        // `drag.dy` say that drag in the round of its release, so `on release z while abs(drag.dy)
+        // < 10` tells a tap from the end of a scroll (they said 0 there: every scroll was a tap).
+        let mut drag_ended: Option<((f32, f32), (f32, f32))> = None;
+        // The release of a press that only caught a gliding list: not a release of anything.
+        let mut release_caught = false;
         let held_shift = keys_held.iter().any(|(_, n)| n.starts_with("Shift"));
         let held_ctrl = keys_held.iter().any(|(_, n)| n.starts_with("Control"));
         for (button, down) in &buttons {
@@ -3466,7 +3482,21 @@ pub fn run(
                     }
                     selection = None;
                     pressed = hovered;
+                    // A list under the press still gliding after a fling: the press stops it (its
+                    // `on grab`) and is nothing else. A press is a tap on what is under it only
+                    // when what is under it stands still, as on a phone.
+                    caught_glide = pointer.is_some_and(|p| {
+                        let c = Ctx { props: &props, facts: &facts, seen: None };
+                        scene.zones.iter().any(|z| {
+                            z.scrolls.is_some_and(|s| {
+                                let a = &props[s.0 as usize];
+                                a.spring.is_glide() && !a.at_rest() && a.v.abs() > GLIDE_CAUGHT
+                            }) && z.active.is_true(c)
+                                && z.contains(c, p.0, p.1)
+                        })
+                    });
                     if let (Some(k), Some(p)) = (hovered, pointer)
+                        && !caught_glide
                         && double_press(&mut last_click, k, p, now)
                     {
                         doubled = Some(k);
@@ -3501,7 +3531,9 @@ pub fn run(
                             last_key = now;
                         }
                         drag = Some((k, p, now));
-                        let _ = to_logic.send(Event::Press(scene.zones[k].id));
+                        if !caught_glide {
+                            let _ = to_logic.send(Event::Press(scene.zones[k].id));
+                        }
                     }
                 }
                 (0, false) => {
@@ -3513,10 +3545,12 @@ pub fn run(
                     }
                     if let Some((k, o, _)) = drag.take() {
                         released = Some(k);
+                        release_caught = std::mem::take(&mut caught_glide);
+                        drag_ended = Some((o, pointer.or(pointer_seen).unwrap_or(o)));
                         if drag_far {
                             thrown = fling_speed(&drag_trail, now).map(|v| (k, o, v));
                         }
-                        if let Some(z) = scene.zones.get(k) {
+                        if let Some(z) = scene.zones.get(k).filter(|_| !release_caught) {
                             let _ = to_logic.send(Event::Release(z.id));
                         }
                     }
@@ -3670,7 +3704,7 @@ pub fn run(
         for (z, hover, pressed) in &scene.zone_springs {
             let k = z.0 as usize;
             props[hover.0 as usize].target = if inside.get(k).copied().unwrap_or(false) { 1.0 } else { 0.0 };
-            props[pressed.0 as usize].target = if drag.is_some_and(|d| d.0 == k) { 1.0 } else { 0.0 };
+            props[pressed.0 as usize].target = if drag.is_some_and(|d| d.0 == k) && !caught_glide { 1.0 } else { 0.0 };
         }
 
         // The monitor the pointer is on —which copy of the scene it is over—:
@@ -3836,7 +3870,11 @@ pub fn run(
             // (An agent's hand goes where it is told on the surface, wherever that is: nothing to add.)
             let by = if acting.as_ref().is_some_and(|a| a.hand.is_some()) { (0.0, 0.0) } else { carried };
             let from = if drag.is_some() { *drag_carried.get_or_insert(by) } else { drag_carried.take().unwrap_or(by) };
-            let (dx, dy) = drag.map_or((0.0, 0.0), |(_, o, _)| (px - o.0 + by.0 - from.0, py - o.1 + by.1 - from.1));
+            let (dx, dy) = match (drag, drag_ended) {
+                (Some((_, o, _)), _) => (px - o.0 + by.0 - from.0, py - o.1 + by.1 - from.1),
+                (None, Some((o, p))) => (p.0 - o.0 + by.0 - from.0, p.1 - o.1 + by.1 - from.1),
+                _ => (0.0, 0.0),
+            };
             if drag.is_some() {
                 if drag_trail.last().is_none_or(|l| l.1 != dx || l.2 != dy) {
                     drag_trail.retain(|l| now.saturating_duration_since(l.0) <= FLING_LOOK_BACK * 2);
@@ -4164,10 +4202,10 @@ pub fn run(
                 let fires = match &r.when {
                     Trigger::Enter(z) => edges.contains(&(true, z.0 as usize)),
                     Trigger::Leave(z) => edges.contains(&(false, z.0 as usize)),
-                    Trigger::Press(z) => pressed == Some(z.0 as usize),
+                    Trigger::Press(z) => pressed == Some(z.0 as usize) && !caught_glide,
                     Trigger::Double(z) => doubled == Some(z.0 as usize),
                     Trigger::PressWith(z, b) => pressed_with == Some((z.0 as usize, *b)),
-                    Trigger::Release(z) => released == Some(z.0 as usize),
+                    Trigger::Release(z) => released == Some(z.0 as usize) && !release_caught,
                     Trigger::Wheel(z) => wheel != 0.0 && inside[z.0 as usize] && (wheel_to.is_none() || wheel_to == Some(z.0 as usize) || scroll_rule(&scene, r).is_none()),
                     // Like the wheel, for any zone under the fingers.
                     Trigger::Pinch(z) => pinch != 1.0 && inside[z.0 as usize],
@@ -4205,7 +4243,8 @@ pub fn run(
                             }
                     }
                     Trigger::Hold { zone, duration } => {
-                        let held = drag.is_some_and(|(k, _, _)| k == zone.0 as usize);
+                        // A press that stopped a gliding list is not a hold either.
+                        let held = drag.is_some_and(|(k, _, _)| k == zone.0 as usize) && !caught_glide;
                         e.sustained(held, *duration, now, &mut appointments)
                     }
                     // `on change floor(list.scroll / 34) { … }`: when that changes.
@@ -8358,6 +8397,10 @@ impl AwakeBehaviors {
 /// How far the pointer goes from where it was pressed before a drag reaches the
 /// zones underneath the one pressed: a click moves the mouse a pixel or two.
 const DRAG_SLOP: f32 = 4.0;
+
+/// How fast (px/s) a list must still be gliding for a press on it to only stop it: below this its
+/// glide is a last crawl the eye takes as stopped, and the press is a tap as any other.
+const GLIDE_CAUGHT: f32 = 60.0;
 
 /// How long the wheel may rest and still be the same turn of it: turned again
 /// sooner, it keeps going to the list it was moving (`wheel_list`). A flick's
