@@ -330,6 +330,10 @@ pub(super) struct Stamps<'a> {
     image_names: HashMap<u32, String>,
     pub stamped: usize,
     pub read: usize,
+    /// What a child's scope wrote in its row's (`scope_writes`), by the two scopes: the same for
+    /// every row a template is carried to, so worked out once. The scopes are kept with it, so
+    /// their addresses stay theirs (and, shared, they are never changed in place).
+    diffs: std::cell::RefCell<HashMap<(usize, usize), (Rc<Scope>, Rc<Scope>, Result<ScopeWrites, String>)>>,
     /// Seconds spent carrying, putting in, comparing and reading rows (`PLEAMAR_STAMP_LOG`).
     pub times: [f64; 4],
 }
@@ -1671,7 +1675,14 @@ impl<'c, 'a> Reloc<'c, 'a> {
             self.row_now.clone()
         } else if s.row_of.as_ref().is_some_and(|r| r.site == self.from.site && r.k == self.from.k) {
             // The row's scope with what this child wrote in it: the other row's, with that carried.
-            match scope_writes(&self.row_then, s) {
+            let key = (Rc::as_ptr(&self.row_then) as usize, p);
+            let known = self.c.stamps.diffs.borrow().get(&key).map(|d| d.2.clone());
+            let diff = known.unwrap_or_else(|| {
+                let d = scope_writes(&self.row_then, s);
+                self.c.stamps.diffs.borrow_mut().insert(key, (self.row_then.clone(), s.clone(), d.clone()));
+                d
+            });
+            match diff {
                 Ok(w) => {
                     let w = self.writes(&w);
                     let mut now = (*self.row_now).clone();
