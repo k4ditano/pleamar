@@ -1131,8 +1131,18 @@ pub fn run(
                 }
                 ToRender::Scene(fresh) => {
                     *crate::scene::LOGIC_HEARS.lock().unwrap() = fresh.signals.iter().filter(|s| s.1).map(|s| s.0).collect();
+                    // Each fact's type found in a table: looked for along the list of types, a scene of
+                    // 57 000 facts compared names for seconds at every scene it was sent (a film's
+                    // still, a theme switch's reload).
+                    let types: std::collections::HashMap<&str, &crate::scene::FactType> = {
+                        let mut m = std::collections::HashMap::with_capacity(fresh.types.len());
+                        for (t, ty) in &fresh.types {
+                            m.entry(t.as_str()).or_insert(ty);
+                        }
+                        m
+                    };
                     *crate::scene::SAID_FACTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        fresh.facts.iter().map(|(n, _)| (*n, fresh.types.iter().find(|(t, _)| t == n).map(|(_, t)| t.clone()))).collect();
+                        fresh.facts.iter().map(|(n, _)| (*n, types.get(n).map(|t| (*t).clone()))).collect();
                     let swapping = crate::clock::now();
                     let swapping_real = std::time::Instant::now();
                     crate::platform::release_memory();
