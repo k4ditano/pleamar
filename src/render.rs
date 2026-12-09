@@ -8906,11 +8906,15 @@ static PREPARED_READERS: std::sync::Mutex<Option<PreparedReaders>> = std::sync::
 /// is given back it is put in place again (`put_prepared`) instead of worked out —half a
 /// second for a scene of 600 000 instructions—. The scene is the same one, where it was.
 pub fn prepare_readers(scene: &crate::scene::Scene) -> Prepared {
-    let mut r = Readers::default();
-    r.build(&scene.behaviors, scene.facts.len(), scene.props.len());
+    // The two are independent: side by side (who sees what moves takes the longest).
+    let (r, onlookers) = std::thread::scope(|s| {
+        let onlookers = s.spawn(|| Onlookers::prepare(scene));
+        let mut r = Readers::default();
+        r.build(&scene.behaviors, scene.facts.len(), scene.props.len());
+        (r, onlookers.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+    });
     let id = scene.behaviors.as_ptr() as usize ^ scene.behaviors.len();
     let readers = ((id, scene.facts.len(), scene.props.len()), r.facts, r.props);
-    let onlookers = Onlookers::prepare(scene);
     let prepared = Prepared { readers: readers.clone(), onlookers: onlookers.clone() };
     if let Ok(mut p) = PREPARED_READERS.lock() {
         *p = Some(readers);
