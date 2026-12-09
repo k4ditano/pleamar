@@ -9184,57 +9184,86 @@ impl Onlookers {
         let n = scene.props.len();
         let mut outside = vec![false; n];
         {
-            let mut w = NamesProps { named: &mut outside, matched: 0, number: None };
             // Everything the scene holds but its drawing (`compose_seen` says what that read)
             // and its behaviors (followed below). One at a time: a single string of a scene
-            // with tens of thousands of rules would be hundreds of megabytes.
-            let mut each = |x: &dyn std::fmt::Debug| {
-                let _ = write!(w, "{x:?} ");
-            };
+            // with tens of thousands of rules would be hundreds of megabytes. Gathered first and
+            // read on several threads (each item alone, so the marks are the same in any order):
+            // a scene of 15 000 zones and 17 000 rules took a second on one.
+            let mut all: Vec<&(dyn std::fmt::Debug + Sync)> = Vec::new();
             for x in &scene.zones {
-                each(x);
+                all.push(x);
             }
             for x in &scene.zblocks {
-                each(x);
+                all.push(x);
             }
             for x in &scene.hints {
-                each(x);
+                all.push(x);
             }
-            each(&scene.zone_springs);
-            each(&scene.nest);
+            all.push(&scene.zone_springs);
+            all.push(&scene.nest);
             for x in &scene.layers {
-                each(x);
+                all.push(x);
             }
             for x in &scene.gestures {
-                each(x);
+                all.push(x);
             }
-            each(&scene.pose);
+            all.push(&scene.pose);
             for x in &scene.postures {
-                each(x);
+                all.push(x);
             }
             for x in &scene.rules {
-                each(x);
+                all.push(x);
             }
             for x in &scene.surfaces {
-                each(x);
+                all.push(x);
             }
-            each(&scene.blur);
-            each(&scene.blur_values);
-            each(&scene.lens_image_while);
-            each(&scene.lens_every);
-            each(&scene.lens_hold_while);
-            each(&scene.keyboard_while);
-            each(&scene.permissions);
+            all.push(&scene.blur);
+            all.push(&scene.blur_values);
+            all.push(&scene.lens_image_while);
+            all.push(&scene.lens_every);
+            all.push(&scene.lens_hold_while);
+            all.push(&scene.keyboard_while);
+            all.push(&scene.permissions);
             for x in &scene.popups {
-                each(x);
+                all.push(x);
             }
-            each(&scene.models);
-            each(&scene.plugins);
-            each(&scene.services);
+            all.push(&scene.models);
+            all.push(&scene.plugins);
+            all.push(&scene.services);
             for x in &scene.pages {
-                each(x);
+                all.push(x);
             }
-            each(&scene.prop_aliases);
+            all.push(&scene.prop_aliases);
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+            let chunk = all.len().div_ceil(threads).max(512);
+            if all.len() <= chunk {
+                let mut w = NamesProps { named: &mut outside, matched: 0, number: None };
+                for x in &all {
+                    let _ = write!(w, "{x:?} ");
+                }
+            } else {
+                let parts: Vec<Vec<bool>> = std::thread::scope(|s| {
+                    let running: Vec<_> = all
+                        .chunks(chunk)
+                        .map(|part| {
+                            s.spawn(move || {
+                                let mut named = vec![false; n];
+                                let mut w = NamesProps { named: &mut named, matched: 0, number: None };
+                                for x in part {
+                                    let _ = write!(w, "{x:?} ");
+                                }
+                                named
+                            })
+                        })
+                        .collect();
+                    running.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+                });
+                for part in parts {
+                    for (o, p) in outside.iter_mut().zip(part) {
+                        *o |= p;
+                    }
+                }
+            }
         }
         // What each behavior reads, and what it writes.
         let mut edges: Vec<(u32, u32)> = Vec::new();
