@@ -601,12 +601,63 @@ fn room_for(zones: &mut Vec<usize>, limit: usize) -> usize {
     zones.len()
 }
 
+/// Which copy of a `screens: each` scene to walk, one candidate at a time.
+///
+/// The copy under the pointer wins: it is the monitor someone is working on, and the bar's
+/// few zones there are the ones they meant — not another monitor's bar. With none under it,
+/// the one with the most zones (a panel that is open, and not another monitor's bar, which
+/// has a few); between two that offer as much, the one whose surface has the keyboard, and
+/// else the first one tried.
+///
+/// The tuple is `(the zones it offers, which copy, whether it has the keyboard, whether the
+/// pointer is over it)`.
+pub fn prefer_walked(best: Option<(usize, usize, bool, bool)>, n: usize, h: usize, keyboard: bool, under: bool) -> Option<(usize, usize, bool, bool)> {
+    let better = match best {
+        None => true,
+        Some((bn, _, bkey, bunder)) => (under && !bunder) || (under == bunder && (n > bn || (n == bn && keyboard && !bkey))),
+    };
+    if better { Some((n, h, keyboard, under)) } else { best }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn keys(s: &str) -> Vec<char> {
         s.chars().collect()
+    }
+
+    #[test]
+    fn the_copy_under_the_pointer_is_the_one_walked() {
+        // A bar on two monitors, both offering the same: the one the pointer is over is the one
+        // someone means, even with the keyboard lent to the other (as the compositor left it).
+        let best = prefer_walked(None, 10, 0, true, false);
+        let best = prefer_walked(best, 10, 1, false, true);
+        assert_eq!(best.map(|b| b.1), Some(1));
+        // And the other way round, with the first tried under it.
+        let best = prefer_walked(None, 10, 0, false, true);
+        let best = prefer_walked(best, 10, 1, true, false);
+        assert_eq!(best.map(|b| b.1), Some(0));
+    }
+
+    #[test]
+    fn with_no_pointer_the_panel_that_is_open_still_wins() {
+        // Settings open on one monitor (43 zones), a bar on the other (10): the panel is walked,
+        // wherever the pointer was left.
+        let best = prefer_walked(None, 10, 0, true, false);
+        let best = prefer_walked(best, 43, 1, false, false);
+        assert_eq!(best.map(|b| b.1), Some(1));
+    }
+
+    #[test]
+    fn the_keyboard_breaks_a_tie_when_the_pointer_is_over_neither() {
+        let best = prefer_walked(None, 10, 0, false, false);
+        let best = prefer_walked(best, 10, 1, true, false);
+        assert_eq!(best.map(|b| b.1), Some(1));
+        // Two that offer nothing alike are not a tie: the most zones wins.
+        let best = prefer_walked(None, 10, 0, true, false);
+        let best = prefer_walked(best, 12, 1, false, false);
+        assert_eq!(best.map(|b| b.1), Some(1));
     }
 
     #[test]
