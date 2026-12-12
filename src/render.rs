@@ -2775,16 +2775,17 @@ pub fn run(
                 let (live, bounds) = ZoneMemo::fresh(&scene, c, &draw.hidden, &absent);
                 let shown: Vec<[f32; 4]> = sheets.iter().filter(|s| s.open).map(|s| s.view.bounds()).collect();
                 let limit_of = |h: usize| scene.hints[h].model.as_ref().map_or(16, |m| m.rows.len());
-                //  Which copy to walk: the one with the most zones —the panel that is open, and not
-                //  another monitor's bar, which has a few. It needs no notion of focus or of the
-                //  compositor: the panel that is drawn is the one with zones. Between two that offer
-                //  as much, the one whose surface has the keyboard.
+                //  Which copy to walk: the one the pointer is over —the monitor someone is working
+                //  on, whose bar's few zones are the ones they meant— and else the one with the most
+                //  zones, so a panel that is open wins over another monitor's bar when the pointer
+                //  was not moved to it. Between two that offer as much, the one whose surface has
+                //  the keyboard (`hint::prefer_walked`).
                 let surface_of = |h: usize| {
                     let at = scene.hints[h].instrs.start;
                     scene.spans.iter().find(|t| t.instrs.contains(&at)).map(|t| t.surface)
                 };
-                // (n, the copy, whether it has the keyboard)
-                let mut best: Option<(usize, usize, bool)> = None;
+                // (the zones it offers, the copy, whether it has the keyboard, whether the pointer is over it)
+                let mut best: Option<(usize, usize, bool, bool)> = None;
                 let cut = crate::gpu::clip_rects(&scene, Ctx { props: &props, facts: &facts, seen: None });
                 for h in 0..scene.hints.len() {
                     if scene.hints[h].signal != sig {
@@ -2794,17 +2795,22 @@ pub fn run(
                     if n == 0 {
                         continue;
                     }
-                    let mine = key_surface.is_some_and(|s| surface_of(h) == Some(s));
-                    let better = match best {
-                        None => true,
-                        Some((bn, _, bmine)) => n > bn || (n == bn && mine && !bmine),
-                    };
-                    if better {
-                        best = Some((n, h, mine));
-                    }
+                    let surf = surface_of(h);
+                    let mine = key_surface.is_some_and(|s| surf == Some(s));
+                    //  The sheet of that copy with the pointer in it: the bounds the compositor
+                    //  put the surface at, so no notion of focus or of a monitor number is needed.
+                    let here = pointer.is_some_and(|(x, y)| {
+                        surf.is_some_and(|s| {
+                            sheets.iter().filter(|l| l.view.surface == s && l.view.popup.is_none()).any(|l| {
+                                let v = l.view.bounds();
+                                x >= v[0] && x < v[2] && y >= v[1] && y < v[3]
+                            })
+                        })
+                    });
+                    best = crate::hint::prefer_walked(best, n, h, mine, here);
                 }
                 match best {
-                    Some((n, h, _)) => {
+                    Some((n, h, _, _)) => {
                         // Started once more for the copy that won: the loop above
                         // left the last one it tried as the walking's own.
                         walking.start(&scene, h, &live, &bounds, &cut, &shown, limit_of(h));
