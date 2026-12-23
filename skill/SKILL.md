@@ -1,6 +1,6 @@
 ---
 name: pleamar
-description: Build anything on the desktop with pleamar — shells (bars, docks, launchers, panels, notification centres, widgets, lock screens), apps and windows, animations and effects, and the pleamar-wm window manager (its look, layouts, key bindings, actions) — from the user's own ~/.config/pleamar. Use when asked to make, change or fix a bar, a widget, a shell, a panel, a launcher, a desktop app, a key binding, a window-manager behaviour or a theme with pleamar, or when touching any .plm or .luau file.
+description: Build anything on the desktop with pleamar — shells (bars, docks, launchers, panels, notification centres, widgets, lock screens), apps and windows, animations and effects, and the pleamar-wm window manager (its look, layouts, key bindings, actions) — from the user's own ~/.config/pleamar. Use when asked to make, change or fix a bar, a widget, a shell, a panel, a launcher, a desktop app, a key binding, a window-manager behaviour or a theme with pleamar, or when touching any .plm or .luau file. Not for MacBook Touch Bar layouts under ~/.config/pleamar-dfr/ or pleamar-dfr (use the pleamar-dfr skill for those).
 ---
 <!-- pleamar skill {VERSION}. Written by `pleamar --install-skill` and rewritten when pleamar updates: put your own notes in another skill. -->
 
