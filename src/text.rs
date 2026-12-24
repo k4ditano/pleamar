@@ -1728,9 +1728,15 @@ impl Texts {
         if most == self.most {
             return;
         }
+        let old = self.most;
         self.most = most;
         let _ = self.to_workshop_send(Job::Limit(most));
-        if self.too_large.take().is_some() {
+        // Before the first surface arrives the workshop can already have fitted
+        // a wallpaper to ATLAS_SIZE. It loaded successfully, so exhaustion alone
+        // won't retry it. Keep showing it until the new working set arrives.
+        let capped = most > old && self.images.iter().chain(self.live.values()).flatten()
+            .any(|s| s.page > 0 && s.width.max(s.height) == old);
+        if self.too_large.take().is_some() || capped {
             self.exhausted = true;
         }
     }
@@ -1862,7 +1868,9 @@ impl Texts {
         if generation != self.generation {
             return; // from an atlas that no longer exists
         }
-        self.exhausted |= p.exhausted;
+        // The same early picture may still have been in flight at allow_atlas.
+        let capped = p.most < self.most && p.pending_pictures.iter().any(|(_, (w, h), _)| *w.max(h) == p.most);
+        self.exhausted |= p.exhausted || capped;
         if matches!(&p.delivery, Delivery::Rebuilt { .. }) {
             // Old UVs and new atlas pixels become visible together. Until
             // this parcel arrived, the previous frame remained usable.
@@ -1919,7 +1927,7 @@ impl Texts {
                 self.rebuilding = false;
                 // Rebuilt before the workshop knew how tall the card lets it be:
                 // tried again, taller, rather than given up on.
-                let retry = p.exhausted && p.most < self.most;
+                let retry = capped || (p.exhausted && p.most < self.most);
                 self.exhausted = retry;
                 self.too_large = (p.exhausted && !retry).then_some(working);
                 if p.exhausted && !retry {
@@ -3360,6 +3368,40 @@ mod tests {
         assert_eq!(frame(&mut texts, (1100.0, 400.0)), (1600, 1200), "growing again and again: whole");
         assert_eq!(frame(&mut texts, (200.0, 100.0)), (1600, 1200));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn early_wallpaper_uses_the_card_limit_without_a_source_change() {
+        let path = std::env::temp_dir().join(format!("pleamar-early-{}.png", std::process::id()));
+        image::RgbImage::new(2560, 40).save(&path).unwrap();
+        let names = [path.to_string_lossy().into_owned()];
+        for in_flight in [false, true] {
+            let (send, jobs) = channel();
+            let mut texts = Texts::new(send);
+            let mut t = Typesetter::new();
+            texts.reset(1.0, &[(ImageSource::Live(crate::scene::TextId(0)), (0, 0))], &[]);
+            deliver(&mut t, &mut texts, &jobs);
+            let frame = |texts: &mut Texts| {
+                texts.begin_frame();
+                let slot = texts.image(0, &names);
+                texts.end_frame();
+                slot
+            };
+            assert!(frame(&mut texts).is_none());
+            // The workshop can answer on either side of the first surface arriving.
+            if !in_flight {
+                deliver(&mut t, &mut texts, &jobs);
+                assert_eq!(frame(&mut texts).unwrap().width, ATLAS_SIZE);
+            }
+            texts.allow_atlas(8192);
+            deliver(&mut t, &mut texts, &jobs);
+            frame(&mut texts);
+            deliver(&mut t, &mut texts, &jobs);
+            let slot = frame(&mut texts).unwrap();
+            assert_eq!((slot.width, slot.height), (2560, 40), "in flight: {in_flight}");
+            assert!(jobs.try_recv().is_err(), "the full-size picture stays cached");
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
