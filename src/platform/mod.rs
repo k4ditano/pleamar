@@ -1597,6 +1597,9 @@ pub trait PlatformWindow: Send {
     /// That the system report (`ToRender::Frame`) when it wants the frame after
     /// the one about to be presented. Where that's unknown, it doesn't report, and the clock sets the pace.
     fn request_frame(&self) {}
+    /// The frame about to be presented goes through the system's swapchain, and a capture of what is
+    /// behind may be asked after it: a platform where that capture could overtake the frame takes note here.
+    fn before_swapchain_frame(&self) {}
     /// What the system blurs behind the window: rectangles in logical
     /// pixels, those of its glass. Empty, nothing. Where it can't be asked for, it does nothing.
     fn update_blur_region(&self, _boxes: &[[i32; 4]]) {}

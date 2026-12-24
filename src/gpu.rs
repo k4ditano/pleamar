@@ -10762,6 +10762,9 @@ impl Gpu {
                 if request_frame {
                     l.window.request_frame();
                 }
+                if l.lens.is_some() {
+                    l.window.before_swapchain_frame();
+                }
                 self.queue.present(frame);
             }
             Frame::Lent(which, _) => {

@@ -958,6 +958,8 @@ struct WaylandWindow {
     viewport: bool,
     /// Whether a "you can paint another one now" notice is asked and not yet answered.
     frame: OneFrame,
+    /// With the system's swapchain, which of its frames the compositor has taken up (see `TakenUp`).
+    taken_up: Arc<Mutex<TakenUp>>,
 }
 
 impl WaylandWindow {
@@ -1033,6 +1035,16 @@ impl PlatformWindow for WaylandWindow {
         // And when it is seen: the springs are worked out for that moment.
         if let Some(p) = PRESENTATION.get() {
             p.feedback(&self.wl, &self.qh, ShownFor(self.id));
+        }
+    }
+
+    fn before_swapchain_frame(&self) {
+        if !DEFERRED_CAPTURE.load(Ordering::Relaxed) {
+            return;
+        }
+        let n = self.taken_up.lock().unwrap_or_else(std::sync::PoisonError::into_inner).handed();
+        if let Some(n) = n {
+            self.wl.frame(&self.qh, TakenUpFor(self.taken_up.clone(), n));
         }
     }
 
@@ -1118,6 +1130,14 @@ impl PlatformWindow for WaylandWindow {
                 target.in_flight.store(false, Ordering::Relaxed);
                 return false;
             }
+            // With the system's swapchain, once the compositor has taken up the last frame. Its time counts from
+            // now meanwhile: a frame the compositor never shows loses its capture, as one never answered.
+            *target.sent.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
+            let now = self.taken_up.lock().unwrap_or_else(std::sync::PoisonError::into_inner).after_last(Box::new(ask));
+            if let Some(ask) = now {
+                ask();
+            }
+            return true;
         }
         ask();
         true
@@ -1633,6 +1653,65 @@ impl OneFrame {
     }
 }
 
+/// Which of a swapchain's frames the compositor has taken up, and the capture that waits for the last one.
+///
+/// The driver commits a frame before the card has finished it, with the point to wait for
+/// (`linux-drm-syncobj`), and the compositor goes on showing the one before until then. A capture asked
+/// right after presenting could so be of the frame before, and the lens unmixed the wrong picture:
+/// a grain in every colour, now and then, on a laptop whose compositor paints on the other card
+/// (there are no frames of our own there, which wait for the card before their commit).
+#[derive(Default)]
+struct TakenUp {
+    handed: u64,
+    taken: u64,
+    waiting: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl TakenUp {
+    /// The compositor answers none while it does not show the surface: no more than these are asked (see `OneFrame`).
+    const UNANSWERED: u64 = 8;
+
+    /// A frame is about to be presented: its number, to ask a notice for it, unless too many are unanswered.
+    fn handed(&mut self) -> Option<u64> {
+        if self.handed - self.taken >= Self::UNANSWERED {
+            return None;
+        }
+        self.handed += 1;
+        Some(self.handed)
+    }
+
+    /// The compositor has shown frame `n`: the capture that waited for it, if it was the last, to be asked now.
+    fn shown(&mut self, n: u64) -> Option<Box<dyn FnOnce() + Send>> {
+        self.taken = self.taken.max(n);
+        if self.taken == self.handed { self.waiting.take() } else { None }
+    }
+
+    /// The capture, given back to be asked now if the last frame has been taken up; kept until then if not.
+    /// One kept before is forgotten: the newer one stands for it.
+    fn after_last(&mut self, ask: Box<dyn FnOnce() + Send>) -> Option<Box<dyn FnOnce() + Send>> {
+        if self.taken == self.handed {
+            self.waiting = None;
+            return Some(ask);
+        }
+        self.waiting = Some(ask);
+        None
+    }
+}
+
+struct TakenUpFor(Arc<Mutex<TakenUp>>, u64);
+impl Dispatch2<wayland_client::protocol::wl_callback::WlCallback, State> for TakenUpFor {
+    fn event(&self, _: &mut State, _: &wayland_client::protocol::wl_callback::WlCallback, ev: wayland_client::protocol::wl_callback::Event, c: &Connection, _: &QueueHandle<State>) {
+        if let wayland_client::protocol::wl_callback::Event::Done { .. } = ev {
+            // (Not asked with the lock held: the render takes it to present.)
+            let ask = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).shown(self.1);
+            if let Some(ask) = ask {
+                ask();
+                let _ = c.flush();
+            }
+        }
+    }
+}
+
 /// The scale the compositor prefers for a surface, in 120ths.
 struct ScaleFor(u32);
 impl Dispatch2<WpFractionalScaleV1, State> for ScaleFor {
@@ -2117,7 +2196,7 @@ fn lock_face_to_render(c: &Locks, face: &mut LockFace, size: (u32, u32)) {
         let _ = c.to_render.send(ToRender::Sheet(Box::new(gpu::NewSheet {
             id: face.id,
             target: gpu::Target::Surface(paints),
-            window: Box::new(WaylandWindow { wl: face.surface.wl_surface().clone(), compositor: c.compositor.clone(), cursors: c.cursors.clone(), serial: c.serial.clone(), layer: None, toplevel: None, qh: c.qh.clone(), id: face.id, effect: Mutex::new(None), backdrop: None, lock: true, shown: Default::default(), viewport: face.viewport.is_some(), frame: Default::default() }),
+            window: Box::new(WaylandWindow { wl: face.surface.wl_surface().clone(), compositor: c.compositor.clone(), cursors: c.cursors.clone(), serial: c.serial.clone(), layer: None, toplevel: None, qh: c.qh.clone(), id: face.id, effect: Mutex::new(None), backdrop: None, lock: true, shown: Default::default(), viewport: face.viewport.is_some(), frame: Default::default(), taken_up: Default::default() }),
             scale: 1.0,
             size,
             mhz: face.mhz,
@@ -2653,7 +2732,7 @@ impl PopupHandler for State {
             let _ = self.to_render.send(ToRender::Sheet(Box::new(gpu::NewSheet {
                 id: a.id,
                 target: gpu::Target::Surface(surface),
-                window: Box::new(WaylandWindow { wl: a.popup.wl_surface().clone(), compositor: self.compositor.clone(), cursors: e.cursors.clone(), serial: e.serial.clone(), layer: None, toplevel: None, qh: e.qh.clone(), id: a.id, effect: Mutex::new(None), backdrop: a.backdrop.clone(), lock: false, shown: Default::default(), viewport: a.viewport.is_some(), frame: Default::default() }),
+                window: Box::new(WaylandWindow { wl: a.popup.wl_surface().clone(), compositor: self.compositor.clone(), cursors: e.cursors.clone(), serial: e.serial.clone(), layer: None, toplevel: None, qh: e.qh.clone(), id: a.id, effect: Mutex::new(None), backdrop: a.backdrop.clone(), lock: false, shown: Default::default(), viewport: a.viewport.is_some(), frame: Default::default(), taken_up: Default::default() }),
                 scale: a.parent.scale,
                 size: a.size,
                 mhz: a.parent.mhz,
@@ -2939,7 +3018,7 @@ impl State {
             let _ = self.to_render.send(ToRender::Sheet(Box::new(gpu::NewSheet {
                 id: p.id,
                 target: gpu::Target::Surface(surface),
-                window: Box::new(WaylandWindow { wl: p.role.wl().clone(), compositor: self.compositor.clone(), cursors: self.cursors.clone(), serial: self.serial.clone(), layer: p.role.layer().cloned(), toplevel: p.role.toplevel(), qh: self.qh.clone(), id: p.id, effect: Mutex::new(None), backdrop: p.backdrop.clone(), lock: false, shown: Default::default(), viewport: p.viewport.is_some(), frame: Default::default() }),
+                window: Box::new(WaylandWindow { wl: p.role.wl().clone(), compositor: self.compositor.clone(), cursors: self.cursors.clone(), serial: self.serial.clone(), layer: p.role.layer().cloned(), toplevel: p.role.toplevel(), qh: self.qh.clone(), id: p.id, effect: Mutex::new(None), backdrop: p.backdrop.clone(), lock: false, shown: Default::default(), viewport: p.viewport.is_some(), frame: Default::default(), taken_up: Default::default() }),
                 scale: p.scale,
                 size,
                 mhz,
@@ -3748,6 +3827,38 @@ fn icon_dirs_in(home: &str, data_home: &str, data_dirs: &str, config: &str) -> V
 #[cfg(test)]
 mod tests {
     use super::icon_dirs_in;
+
+    #[test]
+    fn a_capture_waits_for_the_last_swapchain_frame() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let asked = std::sync::Arc::new(AtomicU32::new(0));
+        let ask = || {
+            let a = asked.clone();
+            Box::new(move || {
+                a.fetch_add(1, Ordering::Relaxed);
+            }) as Box<dyn FnOnce() + Send>
+        };
+        let mut t = super::TakenUp::default();
+        // Nothing presented yet: there is nothing to wait for.
+        assert!(t.after_last(ask()).is_some());
+        let (one, two) = (t.handed().unwrap(), t.handed().unwrap());
+        assert!(t.after_last(ask()).is_none());
+        assert!(t.shown(one).is_none(), "the frame before is not the one");
+        t.shown(two).expect("the last one is")();
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        assert!(t.shown(two).is_none(), "asked once");
+        assert!(t.after_last(ask()).is_some(), "already taken up: asked now");
+    }
+
+    #[test]
+    fn notices_nobody_answers_do_not_pile_up() {
+        let mut t = super::TakenUp::default();
+        let last = std::iter::from_fn(|| t.handed()).take(1000).last().unwrap();
+        assert_eq!(last, super::TakenUp::UNANSWERED);
+        assert!(t.after_last(Box::new(|| {})).is_none());
+        assert!(t.shown(last).is_some());
+        assert!(t.handed().is_some());
+    }
 
     /// Asked once, not again until answered: a surface the compositor does not show
     /// answers none, and the ones asked meanwhile all came back at once when it did.
