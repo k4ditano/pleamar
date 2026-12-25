@@ -724,6 +724,7 @@ pub fn run(
     let mut scenes_placed = 0u64;
     let mut shown_pending: Option<(u64, Instant, std::time::Instant)> = None;
     let mut texts = Said::default();
+    let mut emptied_said = 0;
     // The language the texts are shown in right now (`locale`, with `translations`).
     let mut shown_locale: Option<usize> = None;
     let mut key_repeat: Option<(u32, u32)> = Some((400, 33));
@@ -1917,9 +1918,6 @@ pub fn run(
                 // What is unread, told from outside (`--say wm "text win.badges discord:2"`): the docks show it.
                 ToRender::Text(name, value) if scene.nest.as_ref().is_some_and(|n| name == format!("{}.badges", n.name)) => {
                     if let Some(k) = scene.texts.iter().position(|t| t.0 == name) {
-                        if value.is_empty() {
-                            letters.clear_live_text(k as u32);
-                        }
                         texts[k] = value;
                     }
                     if let Some(n) = scene.nest.clone() {
@@ -1934,9 +1932,6 @@ pub fn run(
                         if let Some(ed) = editing.as_mut().filter(|e| e.field == i && texts[i] != value) {
                             ed.cursor = value.len();
                             ed.anchor = value.len();
-                        }
-                        if value.is_empty() {
-                            letters.clear_live_text(i as u32);
                         }
                         texts[i] = value;
                     }
@@ -5514,9 +5509,6 @@ pub fn run(
                             e.cursor = e.cursor.min(v.len());
                             e.anchor = e.anchor.min(v.len());
                         }
-                        if v.is_empty() {
-                            letters.clear_live_text(k as u32);
-                        }
                         let _ = to_logic.send(Event::Text(scene.texts[k].0, v.clone()));
                         texts[k] = v;
                     }
@@ -6501,6 +6493,12 @@ pub fn run(
                 }
                 shown_locale = Some(now);
             }
+        }
+
+        // Every text is written by now (the logic, an effect, a field, the compositor's slots).
+        if emptied_said != texts.said {
+            emptied_said = texts.said;
+            letters.forget_emptied(&texts);
         }
 
         if profiling {

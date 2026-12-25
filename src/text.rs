@@ -2473,14 +2473,11 @@ impl Texts {
         }
     }
 
-    /// Forget the previous live slot for images bound to `text` so clearing a live
-    /// path (even while hidden or off-screen) does not flash the stale picture later.
-    pub fn clear_live_text(&mut self, text: u32) {
-        for (k, (source, _)) in self.sources.iter().enumerate() {
-            if matches!(source, ImageSource::Live(t) if t.0 == text) {
-                self.last_live.remove(&k);
-            }
-        }
+    /// A text that says nothing now leaves no picture to show while its next one arrives, also
+    /// if its image is not drawn (hidden, a closed panel): whoever emptied it, asked once a round.
+    pub fn forget_emptied(&mut self, texts: &[String]) {
+        let sources = &self.sources;
+        self.last_live.retain(|k, _| !matches!(sources.get(*k), Some((ImageSource::Live(t), _)) if texts.get(t.0 as usize).is_none_or(String::is_empty)));
     }
 
     /// Image number `k` of the scene. If it comes from a live text, the one that
@@ -4029,11 +4026,18 @@ mod tests {
         let slot_b = frame(&mut texts, &mut t, &b).expect("second image loaded");
         assert_ne!((slot_b.x, slot_b.y, slot_b.page), (slot_a.x, slot_a.y, slot_a.page));
 
-        // Clearing via `clear_live_text` while hidden forgets the fallback too.
-        texts.clear_live_text(0);
+        // Emptied while hidden (`forget_emptied`) forgets the fallback too.
+        texts.forget_emptied(&[String::new()]);
         let c = [pic(2)];
-        assert!(frame(&mut texts, &mut t, &c).is_none(), "stale slot should not appear after clear_live_text");
-        assert!(frame(&mut texts, &mut t, &c).is_some());
+        assert!(frame(&mut texts, &mut t, &c).is_none(), "stale slot should not appear after forget_emptied");
+        let slot_c = frame(&mut texts, &mut t, &c).expect("third image loaded");
+
+        // Emptied and given another one in the same round, the text is not empty when the round
+        // asks: the picture of before stays until the new one arrives, with no empty frame.
+        let d = [pic(3)];
+        texts.forget_emptied(&d);
+        let kept = frame(&mut texts, &mut t, &d).expect("the picture of before, while d decodes");
+        assert_eq!((kept.x, kept.y, kept.page), (slot_c.x, slot_c.y, slot_c.page));
 
         std::fs::remove_dir_all(dir).unwrap();
     }
