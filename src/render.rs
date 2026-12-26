@@ -1684,6 +1684,9 @@ pub fn run(
                 // What is unread, told from outside (`--say wm "text win.badges discord:2"`): the docks show it.
                 ToRender::Text(name, value) if scene.nest.as_ref().is_some_and(|n| name == format!("{}.badges", n.name)) => {
                     if let Some(k) = scene.texts.iter().position(|t| t.0 == name) {
+                        if value.is_empty() {
+                            letters.clear_live_text(k as u32);
+                        }
                         texts[k] = value;
                     }
                     if let Some(n) = scene.nest.clone() {
@@ -1698,6 +1701,9 @@ pub fn run(
                         if let Some(ed) = editing.as_mut().filter(|e| e.field == i && texts[i] != value) {
                             ed.cursor = value.len();
                             ed.anchor = value.len();
+                        }
+                        if value.is_empty() {
+                            letters.clear_live_text(i as u32);
                         }
                         texts[i] = value;
                     }
@@ -4825,6 +4831,9 @@ pub fn run(
                         if let Some(e) = editing.as_mut().filter(|e| e.field == k) {
                             e.cursor = e.cursor.min(v.len());
                             e.anchor = e.anchor.min(v.len());
+                        }
+                        if v.is_empty() {
+                            letters.clear_live_text(k as u32);
                         }
                         let _ = to_logic.send(Event::Text(scene.texts[k].0, v.clone()));
                         texts[k] = v;

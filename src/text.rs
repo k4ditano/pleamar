@@ -2048,6 +2048,16 @@ impl Texts {
         }
     }
 
+    /// Forget the previous live slot for images bound to `text` so clearing a live
+    /// path (even while hidden or off-screen) does not flash the stale picture later.
+    pub fn clear_live_text(&mut self, text: u32) {
+        for (k, (source, _)) in self.sources.iter().enumerate() {
+            if matches!(source, ImageSource::Live(t) if t.0 == text) {
+                self.last_live.remove(&k);
+            }
+        }
+    }
+
     /// Image number `k` of the scene. If it comes from a live text, the one that
     /// text says now; while it arrives, the one that was there. An empty text is none.
     ///
@@ -2058,8 +2068,11 @@ impl Texts {
         let Some((ImageSource::Live(t), size)) = self.sources.get(k) else {
             return self.images.get(k).copied().flatten();
         };
-        let (name, size) = (texts.get(t.0 as usize).filter(|n| !n.is_empty())?.clone(), *size);
-        self.live_image(k, &name, size)
+        let Some(name) = texts.get(t.0 as usize).filter(|n| !n.is_empty()).cloned() else {
+            self.last_live.remove(&k);
+            return None;
+        };
+        self.live_image(k, &name, *size)
     }
 
     /// A picture by what a live image would say —an absolute path, an icon's
@@ -3408,6 +3421,49 @@ mod tests {
         // Declared `0, 0`: the file's own size and shape, whatever the scale.
         t.clear(1.5);
         assert_eq!(t.image_px(Some(&photo), (0, 0), LIVE_BUDGET), ((3840, 2160), true));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clearing_live_image_text_drops_stale_fallback() {
+        let dir = std::env::temp_dir().join(format!("pleamar-clear-live-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let pic = |i: usize| {
+            let path = dir.join(format!("pic-{i}.png"));
+            image::RgbaImage::new(64, 64).save(&path).unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+        let (send, jobs) = channel();
+        let mut texts = Texts::new(send);
+        let mut t = Typesetter::new();
+        t.work(Job::Limit(8192));
+        texts.reset(1.0, &[(ImageSource::Live(crate::scene::TextId(0)), (64, 64))], &[]);
+        deliver(&mut t, &mut texts, &jobs);
+        let frame = |texts: &mut Texts, t: &mut Typesetter, names: &[String]| {
+            texts.begin_frame();
+            let slot = texts.image(0, names);
+            texts.end_frame();
+            deliver(t, texts, &jobs);
+            slot
+        };
+
+        let a = [pic(0)];
+        assert!(frame(&mut texts, &mut t, &a).is_none());
+        let slot_a = frame(&mut texts, &mut t, &a).expect("first image loaded");
+
+        // Clearing to "" while drawn forgets the fallback so the next image does not flash `a`.
+        assert!(frame(&mut texts, &mut t, &[String::new()]).is_none());
+        let b = [pic(1)];
+        assert!(frame(&mut texts, &mut t, &b).is_none(), "stale slot should not appear while b decodes");
+        let slot_b = frame(&mut texts, &mut t, &b).expect("second image loaded");
+        assert_ne!((slot_b.x, slot_b.y, slot_b.page), (slot_a.x, slot_a.y, slot_a.page));
+
+        // Clearing via `clear_live_text` while hidden forgets the fallback too.
+        texts.clear_live_text(0);
+        let c = [pic(2)];
+        assert!(frame(&mut texts, &mut t, &c).is_none(), "stale slot should not appear after clear_live_text");
+        assert!(frame(&mut texts, &mut t, &c).is_some());
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 
