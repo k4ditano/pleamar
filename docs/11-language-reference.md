@@ -486,7 +486,7 @@ out. `nets.count` is how many fit, `nets.total` how many came.
 report comes back with the new `default` set. A desktop sound panel needs this:
 without it only the volume of whatever was already there can be moved.
 
-**Which player.** `media` reports one player: the one playing; if none is, the one that played last (if not stopped, else a paused one, else the last or the first).
+**Which player.** `media` reports one player. With none chosen, it is the one playing. If none is playing, it is the one that played last, if it is paused, or stopped but says it can still play (MPRIS `CanPlay`); else a paused one; else the one that played last; else the first. So a pause or a stop does not move it, and a stopped player with nothing to play does not hide a paused one.
 `players`, above, is all of them, and `name` is what each calls itself, which
 tells two phones through KDE Connect apart where `player` cannot.
 `sys.call("media.choose", id)` pins one: it is reported, and `media.toggle`,

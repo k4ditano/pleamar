@@ -2,9 +2,10 @@
 //! follow on Linux. On Windows it will be SMTC; on macOS, MediaRemote.
 //!
 //! `{ playing, status, title, artist, album, length, position, rate, can_seek, art, player, players }`. If there are
-//! several, the one chosen with `media.choose` is reported, while it is there; otherwise the one
-//! that is playing; if none is, the one that played last (if not stopped), else a paused one, else
-//! the one that played last or the first. With no players, `player = ""` and `status = "none"`.
+//! several, the one chosen with `media.choose` is reported, while it is there. With none chosen it
+//! is the one that is playing. If none is playing, it is the one that played last, if it is paused,
+//! or stopped but says it can still play (`CanPlay`); else a paused one; else the one that played
+//! last; else the first. With no players, `player = ""` and `status = "none"`.
 //! `players` is all of them, `{ id, name, playing, status, chosen }`, to choose from.
 //!
 //! MPRIS does not signal `Position` as it moves, so it is read whenever something
@@ -64,8 +65,7 @@ fn normalize_status(raw: &str) -> String {
     match raw {
         "Playing" => "playing".to_owned(),
         "Paused" => "paused".to_owned(),
-        "Stopped" => "stopped".to_owned(),
-        other if !other.is_empty() => other.to_ascii_lowercase(),
+        // "Stopped", and anything the spec does not name: `status` has no other values to give.
         _ => "stopped".to_owned(),
     }
 }
@@ -79,29 +79,23 @@ fn remember(name: &str) {
     if let Ok(mut l) = LAST.lock() { name.clone_into(&mut l) }
 }
 
-/// Picks the player to report when none is pinned: playing first, then an active (non-stopped)
-/// `last` or paused player so an idle browser does not hide a paused player, then `last` or first.
-fn select_player(names: &[String], statuses: &[String], last: &str) -> Option<usize> {
-    let mut active_last = None;
-    let mut paused = None;
-    let mut any_last = None;
-    let mut first = None;
-    for (i, (n, status)) in names.iter().zip(statuses).enumerate() {
-        if status == "playing" {
-            return Some(i);
-        }
-        if status != "stopped" {
-            if n == last { active_last = Some(i) } else { paused.get_or_insert(i); }
-        } else if n == last {
-            any_last = Some(i);
-        }
-        first.get_or_insert(i);
-    }
-    active_last.or(paused).or(any_last).or(first)
+/// Picks the player to report when none is pinned, in this order: the one playing; else `last`,
+/// if it is paused, or stopped but still able to play; else a paused one; else `last`; else the
+/// first. `last_can_play` is `last`'s `CanPlay`, which only counts while it is stopped: it keeps
+/// the player that was just stopped from losing its place to a paused one, while an idle browser,
+/// which cannot play, does not hide it.
+fn select_player(names: &[String], statuses: &[String], last: &str, last_can_play: bool) -> Option<usize> {
+    if let Some(i) = statuses.iter().position(|s| s == "playing") { return Some(i) }
+    let last = names.iter().position(|n| n == last);
+    last.filter(|&i| statuses[i] == "paused" || last_can_play)
+        .or_else(|| statuses.iter().position(|s| s == "paused"))
+        .or(last)
+        .or_else(|| (!names.is_empty()).then_some(0))
 }
 
-/// The chosen one if it is there; otherwise the one that is playing, the last active one, a
-/// paused one, or the first.
+/// The chosen one, if it is there. Otherwise the one that is playing; if none is, the one that
+/// played last if it is paused, or stopped but able to play; else a paused one; else the one that
+/// played last; else the first.
 fn active_player(c: &Connection) -> Option<(String, Proxy<'static>, String)> {
     let pinned = chosen();
     let names = players(c);
@@ -129,7 +123,9 @@ fn active_player(c: &Connection) -> Option<(String, Proxy<'static>, String)> {
         candidates.push(p);
     }
     let last = LAST.lock().map(|l| l.clone()).unwrap_or_default();
-    let idx = select_player(&cand_names, &statuses, &last)?;
+    // Asked only where it decides, of a `last` that is stopped; one that does not say cannot.
+    let last_can_play = cand_names.iter().position(|n| *n == last).is_some_and(|i| statuses[i] == "stopped" && candidates[i].get_property::<bool>("CanPlay").unwrap_or(false));
+    let idx = select_player(&cand_names, &statuses, &last, last_can_play)?;
     Some((cand_names.swap_remove(idx), candidates.swap_remove(idx), statuses.swap_remove(idx)))
 }
 
@@ -280,8 +276,8 @@ pub fn service(dispatch: Box<dyn Fn(SysValue) + Send>) -> bool {
 /// `media.seek(seconds)`: to that point of its song; `media.step(seconds)`: that far from where
 /// it is, back if negative. Both stay inside the song where the player says how long it is (a
 /// `Seek` a little short of its end); with no length, only above 0.
-/// `media.choose(id)`: report that one, and command it, while it is there; `""` goes back to
-/// the one playing, else the one that played last, else the first.
+/// `media.choose(id)`: report that one, and command it, while it is there; `""` lets it choose
+/// again (see `select_player`).
 pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
     let method = match (what, args) {
         ("media.toggle", _) => "PlayPause",
@@ -472,16 +468,33 @@ mod tests {
         assert_eq!(normalize_status("Paused"), "paused");
         assert_eq!(normalize_status("Stopped"), "stopped");
         assert_eq!(normalize_status(""), "stopped");
+        assert_eq!(normalize_status("Buffering"), "stopped");
+        assert_eq!(normalize_status("playing"), "stopped");
 
         let names = vec![
             "org.mpris.MediaPlayer2.chromium.instance1".to_owned(),
             "org.mpris.MediaPlayer2.spotify".to_owned(),
         ];
         let statuses = vec!["stopped".to_owned(), "paused".to_owned()];
-        assert_eq!(select_player(&names, &statuses, "org.mpris.MediaPlayer2.chromium.instance1"), Some(1));
+        assert_eq!(select_player(&names, &statuses, "org.mpris.MediaPlayer2.chromium.instance1", false), Some(1));
         let both_stopped = vec!["stopped".to_owned(), "stopped".to_owned()];
-        assert_eq!(select_player(&names, &both_stopped, "org.mpris.MediaPlayer2.spotify"), Some(1));
-        assert_eq!(select_player(&names[..1], &both_stopped[..1], ""), Some(0));
-        assert_eq!(select_player(&[], &[], ""), None);
+        assert_eq!(select_player(&names, &both_stopped, "org.mpris.MediaPlayer2.spotify", false), Some(1));
+        assert_eq!(select_player(&names[..1], &both_stopped[..1], "", false), Some(0));
+        assert_eq!(select_player(&[], &[], "", false), None);
+    }
+
+    #[test]
+    fn the_last_player_keeps_its_place_while_it_can_still_play() {
+        let names = vec!["org.mpris.MediaPlayer2.kdeconnect".to_owned(), "org.mpris.MediaPlayer2.spotify".to_owned()];
+        let spotify = names[1].as_str();
+        let statuses = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
+        // Spotify stopped, a phone paused: play goes to Spotify as long as it says it can.
+        assert_eq!(select_player(&names, &statuses("paused", "stopped"), spotify, true), Some(1));
+        assert_eq!(select_player(&names, &statuses("paused", "stopped"), spotify, false), Some(0));
+        // Paused, it keeps its place without asking, also against another paused one.
+        assert_eq!(select_player(&names, &statuses("paused", "paused"), spotify, false), Some(1));
+        // One playing always wins.
+        assert_eq!(select_player(&names, &statuses("playing", "paused"), spotify, false), Some(0));
+        assert_eq!(select_player(&names, &statuses("playing", "stopped"), spotify, true), Some(0));
     }
 }
