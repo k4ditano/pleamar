@@ -18,7 +18,7 @@ scene SidebarPlm {
     event volume_set ->
     event mute ->
     event launcher
-    event power
+    event power ->
 
     component Desk(i, on: number) {
         size: 52, 34

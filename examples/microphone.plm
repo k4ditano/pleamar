@@ -18,7 +18,7 @@ scene Microphone {
 
     fact recording = false
     text said = "press to record a note"
-    event toggle
+    event toggle ->
 
     box { from: 0, 0; size: 360, 150; color: #14161c }
 
