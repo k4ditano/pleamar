@@ -34,6 +34,11 @@ const IDLE_LAYER_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 const IDLE_OWN_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a surface keeps its canvas (`Sheet::kept`) after the last time it was used.
 const IDLE_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long an open surface keeps its frames once nothing is drawn on it (see
+/// `rest_when_empty`). As long as its canvas and its layers, for the same reason —something that
+/// comes and goes (a notice, a tooltip, a text that blinks) does not have them made again each
+/// time— and so that all of it goes in the same wake of a scene at rest.
+const IDLE_FRAMES_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long an atlas or a store has to hold little before it is made smaller.
 const LOW_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 /// The strip added to the surface for the frame graph.
@@ -3903,6 +3908,20 @@ impl DrawList {
         })
     }
 
+    /// Whether anything may be painted in that piece of the plane. In doubt, yes: what is left out
+    /// is only what the shader throws away whole (`shade`: no opacity) and what does not touch it.
+    /// Stops at the first one that counts: on a surface that shows something, it costs next to nothing.
+    pub fn paints_in(&self, v: [f32; 4]) -> bool {
+        // Particles fly out of any box.
+        !self.particle_marks.is_empty()
+            || self.elements.chunks_exact(PER_ELEMENT).any(|e| {
+                // (The instruments are painted whatever their opacity says.)
+                let unseen = e[0] <= 3.0 && e[3] <= 0.001;
+                let away = e[4] >= v[2] || e[6] <= v[0] || e[5] >= v[3] || e[7] <= v[1];
+                !unseen && !away
+            })
+    }
+
     /// Whether some element of that span falls in that piece of the plane.
     fn touches_view(&self, span: &Range<u32>, v: [f32; 4]) -> bool {
         span.clone().any(|k| {
@@ -7213,12 +7232,12 @@ pub trait Frames: Send {
     fn gave_up(&self) -> bool {
         false
     }
-    /// Whether, closed, the surface can show nothing without frames of its own
-    /// (`rest`). If not, it is painted empty in its frames as before.
+    /// Whether, closed or with nothing drawn on it, the surface can show nothing without
+    /// frames of its own (`rest`). If not, it is painted empty in its frames as before.
     fn can_rest(&self) -> bool {
         false
     }
-    /// The surface is closed: show nothing, holding as little as possible —its
+    /// The surface is closed or empty: show nothing, holding as little as possible —its
     /// frames let go, made again when it next paints—.
     fn rest(&mut self, _device: &wgpu::Device) {}
     /// Whether it would show a program's buffer itself when a frame is exactly
@@ -7283,6 +7302,29 @@ pub enum BackdropCapture {
     Watching,
 }
 
+/// What to do with the frames of an open surface (see `rest_when_empty`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rest {
+    /// Something is drawn on it: they stay.
+    No,
+    /// Nothing is, but not for long enough: looked at again then.
+    At(std::time::Instant),
+    /// Nothing has been drawn on it for a while: it lets them go.
+    Now,
+}
+
+/// An open surface with nothing drawn on it since `empty_since` (`None`: something is): a full-screen
+/// catcher of clicks, a corner for notices with none in it. It holds three frames of its size for
+/// nothing to be seen in them (#207), so after a while it rests like a closed one, open in all else:
+/// its zones, its keyboard and what it asks of the compositor do not go through its frames.
+pub fn rest_when_empty(empty_since: Option<std::time::Instant>, now: std::time::Instant) -> Rest {
+    match empty_since.map(|t| t + IDLE_FRAMES_FOR) {
+        None => Rest::No,
+        Some(at) if at > now => Rest::At(at),
+        Some(_) => Rest::Now,
+    }
+}
+
 /// A Wayland surface as seen from the GPU: its chain of images, at its scale,
 /// with its layers and its uniforms.
 pub struct Sheet {
@@ -7324,6 +7366,9 @@ pub struct Sheet {
     /// screen (`blocks_on_screen`): at three, it is `unseen`.
     pub missed: u32,
     pub cleared: bool,
+    /// Open, since when nothing has been drawn on it (`rest_when_empty`); and whether it rests for it.
+    pub empty_since: Option<std::time::Instant>,
+    pub resting: bool,
     pub view: View,
     target: Target,
     /// A surface painted in frames of our own keeps the system's swapchain
@@ -8865,7 +8910,7 @@ impl Gpu {
         let (uniforms, uniform_group) = uniforms_for("uniforms");
         let (layer_views, layer_group) = Self::make_layers(&self.device, &self.pipeline, self.format, 1, 1, 1);
         let mut l = Sheet {
-            id: n.id, frame_no: 0, painted_as: Vec::new(), damage_log: Default::default(), known_as: (0, (0, 0)), kept: None, kept_used: crate::clock::now(), name: n.name, mhz: n.mhz, scale: n.scale, own_scale: n.scale, own_size: n.view.size, zoom: 1.0, drives_pace: true, open: true, unseen: false, missed: 0, cleared: false, view: n.view,
+            id: n.id, frame_no: 0, painted_as: Vec::new(), damage_log: Default::default(), known_as: (0, (0, 0)), kept: None, kept_used: crate::clock::now(), name: n.name, mhz: n.mhz, scale: n.scale, own_scale: n.scale, own_size: n.view.size, zoom: 1.0, drives_pace: true, open: true, unseen: false, missed: 0, cleared: false, empty_since: None, resting: false, view: n.view,
             target: n.target, spare: None, window: n.window, px: (0, 0), uniforms, uniform_group, layer_views, layer_group, soft: Default::default(), layers: 0, layers_used: crate::clock::now(), layer_px: (1, 1), layer_at: (0, 0), layer_uniforms: uniforms_for("uniforms of the layers"), blur_rects: Vec::new(), lens: None, own: None, own_used: crate::clock::now(), wants_lens: false, capture: BackdropCapture::Idle, glass_box: None, glass_rects: Vec::new(), glass_src: Vec::new(), asked_box: [0; 4], capture_asked: std::time::Instant::now(), rate_last: None, capture_taken: long_ago(), capture_owed: false, capture_forced: false, captures_lost: 0, glass_grew: false, watch_replaced: false, owed_damage: Vec::new(), painted_now: false, painted: None, input_region: vec![[-1, -1, -1, -1]], presented: false, keyboard_mode: None,
         };
         // Frames of our own where the platform makes them, so the compositor
@@ -8949,6 +8994,11 @@ impl Gpu {
             let _ = self.device.poll(wgpu::PollType::Poll);
         }
         gave
+    }
+
+    /// The card frees what was dropped when it is polled, and a scene at rest submits nothing that would.
+    pub fn free_dropped(&self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
     /// When `release_idle` will have something to give back, if the sheet holds anything for a while.
@@ -10041,10 +10091,12 @@ impl Gpu {
         // shows nothing without frames of its own either (`Frames::rest`): kept,
         // they were some 30 MB of the card per 1080p monitor for a surface
         // nobody sees (#147). Opening, all of it is made again and painted whole.
-        if !l.open {
+        // And so an open one with nothing drawn on it for a while (`rest_when_empty`, #207).
+        if !l.open || l.resting {
             l.kept = None;
             l.own = None;
-            // (Its lens went when it closed, with its capture: `render`.)
+            // (Its lens went when it closed, with its capture: `render`. And an open one lost it
+            // the first time it was painted with no glass.)
             if l.layers > 0 {
                 self.release_layers(l);
             }
@@ -11142,6 +11194,11 @@ impl Sheet {
         self.window.update_input_region(&self.zoomed(rects));
     }
 
+    /// Whether it can show nothing without frames of its own (`Frames::rest`).
+    pub fn can_rest(&self) -> bool {
+        matches!(&self.target, Target::Frames(f) if f.can_rest())
+    }
+
     /// Of those, where what is below gets the press first (`yields:`).
     pub fn update_yielding_region(&self, rects: &[[i32; 4]]) {
         self.window.update_yielding_region(&self.zoomed(rects));
@@ -11354,6 +11411,98 @@ mod sole_window_tests {
         let elsewhere = element(0.0, [2000.0, 0.0, 100.0, 100.0], 1.0);
         assert_eq!(ask(&[w, elsewhere], &[], PX), Ok(42));
         assert_eq!(sole_window(&[], &[], &[], V, PX), Err("nothing is drawn on it"));
+    }
+}
+
+#[cfg(test)]
+mod empty_surface_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    const V: [f32; 4] = [0.0, 0.0, 1920.0, 1080.0];
+
+    /// One thing of that kind drawn there, with that opacity.
+    fn drawn(kind: f32, b: [f32; 4], alpha: f32) -> DrawList {
+        let mut d = DrawList::default();
+        d.elements.resize(PER_ELEMENT, 0.0);
+        (d.elements[0], d.elements[3]) = (kind, alpha);
+        d.elements[4..8].copy_from_slice(&b);
+        d
+    }
+
+    /// What the render does each time it looks: whether it paints, and the frames that leaves it with.
+    struct Surface {
+        empty_since: Option<Instant>,
+        frames: bool,
+        made: u32,
+    }
+
+    impl Surface {
+        fn look(&mut self, draws: bool, now: Instant) -> Rest {
+            self.empty_since = if draws { None } else { self.empty_since.or(Some(now)) };
+            let rest = rest_when_empty(self.empty_since, now);
+            let frames = rest != Rest::Now;
+            self.made += (frames && !self.frames) as u32;
+            self.frames = frames;
+            rest
+        }
+    }
+
+    #[test]
+    fn empty_for_a_while_it_rests_and_is_woken_for_it_once() {
+        let t = Instant::now();
+        let mut s = Surface { empty_since: None, frames: false, made: 0 };
+        // The wake is for one moment, however many rounds go by before it.
+        assert_eq!(s.look(false, t), Rest::At(t + IDLE_FRAMES_FOR));
+        assert_eq!(s.look(false, t + IDLE_FRAMES_FOR / 2), Rest::At(t + IDLE_FRAMES_FOR));
+        // Woken then, it rests, and nothing else is asked for.
+        assert_eq!(s.look(false, t + IDLE_FRAMES_FOR), Rest::Now);
+        assert_eq!(s.look(false, t + IDLE_FRAMES_FOR * 100), Rest::Now);
+        assert_eq!((s.frames, s.made), (false, 1));
+        // Something drawn: its frames again, at once.
+        assert_eq!(s.look(true, t + IDLE_FRAMES_FOR * 101), Rest::No);
+        assert_eq!((s.frames, s.made), (true, 2));
+    }
+
+    #[test]
+    fn with_something_drawn_it_never_rests() {
+        let t = Instant::now();
+        assert_eq!(rest_when_empty(None, t), Rest::No);
+        assert_eq!(rest_when_empty(None, t + IDLE_FRAMES_FOR * 100), Rest::No);
+    }
+
+    #[test]
+    fn what_comes_and_goes_keeps_its_frames() {
+        let t = Instant::now();
+        let mut s = Surface { empty_since: None, frames: false, made: 0 };
+        // Empty four seconds, drawn for one, for ten minutes.
+        for k in 0..600 {
+            assert_ne!(s.look(k % 5 == 0, t + Duration::from_secs(k)), Rest::Now, "second {k}");
+        }
+        assert_eq!(s.made, 1);
+    }
+
+    #[test]
+    fn only_what_is_surely_not_painted_leaves_it_empty() {
+        assert!(!DrawList::default().paints_in(V));
+        // What fills a store with nothing in it is nothing.
+        let mut d = DrawList::default();
+        d.pad();
+        assert!(!d.paints_in(V));
+        // A body, a texture (picture, text, window), a group's layer, a shader of the scene's.
+        for kind in [0.0, 1.0, 2.0, 3.0] {
+            assert!(drawn(kind, [10.0, 10.0, 50.0, 50.0], 1.0).paints_in(V), "kind {kind}");
+            assert!(drawn(kind, [10.0, 10.0, 50.0, 50.0], 0.01).paints_in(V), "kind {kind}, faint");
+            assert!(!drawn(kind, [10.0, 10.0, 50.0, 50.0], 0.0).paints_in(V), "kind {kind}, with no opacity");
+            assert!(!drawn(kind, [1920.0, 0.0, 2000.0, 50.0], 1.0).paints_in(V), "kind {kind}, on the next monitor");
+            assert!(drawn(kind, [1919.5, 0.0, 2000.0, 50.0], 1.0).paints_in(V), "kind {kind}, only its edge");
+            assert!(drawn(kind, [f32::NAN; 4], f32::NAN).paints_in(V), "kind {kind}, not known");
+        }
+        // The instruments, and particles, which leave their box.
+        assert!(drawn(9.0, [0.0, 0.0, 100.0, 84.0], 0.0).paints_in(V));
+        let mut d = drawn(4.0, [3000.0, 0.0, 3010.0, 10.0], 1.0);
+        d.particle_marks.push((0, 10));
+        assert!(d.paints_in(V));
     }
 }
 

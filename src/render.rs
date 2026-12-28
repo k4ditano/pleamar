@@ -8168,7 +8168,7 @@ pub fn run(
                 appointments.push(l.capture_since() + Duration::from_millis(101));
             }
             let nudge = unseen && crate::clock::since(l.capture_since()) >= Duration::from_millis(100);
-            let its_turn = !l.open || all_changed || nudge || l.painted != Some(where_) || !l.owed_damage.is_empty() || changed.iter().any(|b| b[0] < v[2] && b[2] > v[0] && b[1] < v[3] && b[3] > v[1]);
+            let mut its_turn = !l.open || all_changed || nudge || l.painted != Some(where_) || !l.owed_damage.is_empty() || changed.iter().any(|b| b[0] < v[2] && b[2] > v[0] && b[1] < v[3] && b[3] > v[1]);
             // A round it skips: what changed in it is owed, if it is known
             // where; if not, it is painted whole when its turn comes.
             let skip = |l: &mut Sheet| {
@@ -8178,6 +8178,36 @@ pub fn run(
                     l.painted = None;
                 }
             };
+            // Open with nothing drawn on it: after a while it rests like a closed one, without its
+            // frames (`rest_when_empty`, #207). Whether there is something is only looked at when
+            // what it shows may have changed, and the render is woken once, when the while is over.
+            let rest = if l.open && l.can_rest() {
+                if its_turn {
+                    let draws = l.wants_lens || !l.blur_rects.is_empty() || draw.paints_in(v);
+                    l.empty_since = if draws { None } else { l.empty_since.or_else(|| Some(crate::clock::now())) };
+                }
+                crate::gpu::rest_when_empty(l.empty_since, crate::clock::now())
+            } else {
+                l.empty_since = None;
+                crate::gpu::Rest::No
+            };
+            match rest {
+                crate::gpu::Rest::At(t) => appointments.push(t),
+                // Resting already, and still in the same place with nothing on it: there is nothing
+                // to hand over (a new input region was committed when it changed).
+                crate::gpu::Rest::Now if l.resting && l.painted == Some(where_) => {
+                    l.owed_damage.clear();
+                    its_turn = false;
+                }
+                crate::gpu::Rest::Now => its_turn = true,
+                // Something to show again: whole, in frames made again.
+                crate::gpu::Rest::No if l.resting => {
+                    l.painted = None;
+                    its_turn = true;
+                }
+                crate::gpu::Rest::No => {}
+            }
+            let rests_now = rest == crate::gpu::Rest::Now && !l.resting;
             if !its_turn {
                 up_to_date += 1;
                 continue;
@@ -8291,9 +8321,17 @@ pub fn run(
             // And what it owes.
             let with_owed: Option<Vec<[f32; 4]>> = (!l.owed_damage.is_empty()).then(|| changed.iter().chain(&l.owed_damage).copied().collect());
             l.owed_damage.clear();
+            l.resting = rest == crate::gpu::Rest::Now;
             // A nudge says the whole sheet changed: presented with nothing changed, the compositor has nothing to paint
             // again, so it does not paint the monitor, and the capture the nudge is for is never answered (#118).
             let was_painted = g.paint(l, &draw, &uniforms, asks || others || fifo, (knows_where && l.painted == Some(where_) && !nudge).then(|| with_owed.as_deref().unwrap_or(&changed[..])), &previous.changed_of);
+            if rests_now {
+                g.free_dropped();
+                purge.freed();
+                if timing {
+                    println!("render · surface {} is open with nothing drawn on it: it lets its frames go until something is", l.id);
+                }
+            }
             if was_painted {
                 l.rate_last = Some(crate::clock::now());
                 // What the scene painted itself (not what a capture taken in owed): where the next capture may
