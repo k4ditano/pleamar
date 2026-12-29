@@ -1,11 +1,11 @@
 //! What is playing, through MPRIS: the D-Bus agreement that players and browsers
 //! follow on Linux. On Windows it will be SMTC; on macOS, MediaRemote.
 //!
-//! `{ playing, title, artist, album, length, position, rate, can_seek, art, player, players }`. If there are
+//! `{ playing, status, title, artist, album, length, position, rate, can_seek, art, player, players }`. If there are
 //! several, the one chosen with `media.choose` is reported, while it is there; otherwise the one
-//! that is playing; if none is, the one that played last; and before anything has played, the
-//! first. With no players, `player = ""`. `players` is all of them, `{ id, name, playing,
-//! chosen }`, to choose from.
+//! that is playing; if none is, the one that played last (if not stopped), else a paused one, else
+//! the one that played last or the first. With no players, `player = ""` and `status = "none"`.
+//! `players` is all of them, `{ id, name, playing, status, chosen }`, to choose from.
 //!
 //! MPRIS does not signal `Position` as it moves, so it is read whenever something
 //! else is reported, and on `Seeked`. Between reports the scene carries it on with
@@ -60,8 +60,18 @@ fn player(c: &Connection, name: &str) -> Option<Proxy<'static>> {
     Proxy::new(c, name.to_owned(), PATH, PLAYER).ok()
 }
 
-fn is_playing(p: &Proxy) -> bool {
-    p.get_property::<String>("PlaybackStatus").is_ok_and(|s| s == "Playing")
+fn normalize_status(raw: &str) -> String {
+    match raw {
+        "Playing" => "playing".to_owned(),
+        "Paused" => "paused".to_owned(),
+        "Stopped" => "stopped".to_owned(),
+        other if !other.is_empty() => other.to_ascii_lowercase(),
+        _ => "stopped".to_owned(),
+    }
+}
+
+fn playback_status(p: &Proxy) -> String {
+    p.get_property::<String>("PlaybackStatus").map(|s| normalize_status(&s)).unwrap_or_else(|_| "stopped".to_owned())
 }
 
 /// What a pause falls back to: see `LAST`.
@@ -69,31 +79,58 @@ fn remember(name: &str) {
     if let Ok(mut l) = LAST.lock() { name.clone_into(&mut l) }
 }
 
-/// The chosen one if it is there; otherwise the one that is playing, the one that played last, or
-/// the first.
-fn active_player(c: &Connection) -> Option<(String, Proxy<'static>, bool)> {
+/// Picks the player to report when none is pinned: playing first, then an active (non-stopped)
+/// `last` or paused player so an idle browser does not hide a paused player, then `last` or first.
+fn select_player(names: &[String], statuses: &[String], last: &str) -> Option<usize> {
+    let mut active_last = None;
+    let mut paused = None;
+    let mut any_last = None;
+    let mut first = None;
+    for (i, (n, status)) in names.iter().zip(statuses).enumerate() {
+        if status == "playing" {
+            return Some(i);
+        }
+        if status != "stopped" {
+            if n == last { active_last = Some(i) } else { paused.get_or_insert(i); }
+        } else if n == last {
+            any_last = Some(i);
+        }
+        first.get_or_insert(i);
+    }
+    active_last.or(paused).or(any_last).or(first)
+}
+
+/// The chosen one if it is there; otherwise the one that is playing, the last active one, a
+/// paused one, or the first.
+fn active_player(c: &Connection) -> Option<(String, Proxy<'static>, String)> {
     let pinned = chosen();
     let names = players(c);
     if !pinned.is_empty() {
         if let Some(n) = names.iter().find(|n| n.strip_prefix(PREFIX) == Some(pinned.as_str())) {
             if let Some(p) = player(c, n) {
-                let playing = is_playing(&p);
-                if playing { remember(n) }
-                return Some((n.clone(), p, playing));
+                let status = playback_status(&p);
+                if status == "playing" { remember(n) }
+                return Some((n.clone(), p, status));
             }
         }
     }
-    let last = LAST.lock().map(|l| l.clone()).unwrap_or_default();
-    let (mut first, mut previous) = (None, None);
+    let mut candidates = Vec::new();
+    let mut cand_names = Vec::new();
+    let mut statuses = Vec::new();
     for n in names {
         let Some(p) = player(c, &n) else { continue };
-        if is_playing(&p) {
+        let status = playback_status(&p);
+        if status == "playing" {
             remember(&n);
-            return Some((n, p, true));
+            return Some((n, p, status));
         }
-        if n == last { previous = Some((n, p, false)) } else { first.get_or_insert((n, p, false)); }
+        cand_names.push(n);
+        statuses.push(status);
+        candidates.push(p);
     }
-    previous.or(first)
+    let last = LAST.lock().map(|l| l.clone()).unwrap_or_default();
+    let idx = select_player(&cand_names, &statuses, &last)?;
+    Some((cand_names.swap_remove(idx), candidates.swap_remove(idx), statuses.swap_remove(idx)))
 }
 
 /// Every player, to choose from: `id` is what `media.choose` takes, `name` what the player
@@ -104,8 +141,15 @@ fn all_players(c: &Connection) -> SysValue {
     SysValue::List(players(c).into_iter().map(|n| {
         let id = n.trim_start_matches(PREFIX).to_owned();
         let name = Proxy::new(c, n.clone(), PATH, "org.mpris.MediaPlayer2").ok().and_then(|r| r.get_property::<String>("Identity").ok()).unwrap_or_else(|| id.clone());
-        let playing = player(c, &n).is_some_and(|p| is_playing(&p));
-        SysValue::Map(vec![("id".into(), SysValue::Text(id.clone())), ("name".into(), SysValue::Text(name)), ("playing".into(), SysValue::Bool(playing)), ("chosen".into(), SysValue::Bool(id == pinned))])
+        let status = player(c, &n).map(|p| playback_status(&p)).unwrap_or_else(|| "stopped".to_owned());
+        let playing = status == "playing";
+        SysValue::Map(vec![
+            ("id".into(), SysValue::Text(id.clone())),
+            ("name".into(), SysValue::Text(name)),
+            ("playing".into(), SysValue::Bool(playing)),
+            ("status".into(), SysValue::Text(status)),
+            ("chosen".into(), SysValue::Bool(id == pinned)),
+        ])
     }).collect())
 }
 
@@ -172,13 +216,15 @@ fn jump(to: f64, now: f64, length: f64, track: Option<OwnedObjectPath>) -> Jump 
 
 fn now(c: &Connection) -> SysValue {
     let field = |k: &str, v: SysValue| (k.to_owned(), v);
-    let Some((name, p, playing)) = active_player(c) else {
-        return SysValue::Map(vec![field("playing", SysValue::Bool(false)), field("title", SysValue::Text(String::new())), field("artist", SysValue::Text(String::new())), field("album", SysValue::Text(String::new())), field("length", SysValue::Num(0.0)), field("position", SysValue::Num(0.0)), field("rate", SysValue::Num(1.0)), field("can_seek", SysValue::Bool(false)), field("art", SysValue::Text(String::new())), field("player", SysValue::Text(String::new())), field("players", SysValue::List(Vec::new()))]);
+    let Some((name, p, status)) = active_player(c) else {
+        return SysValue::Map(vec![field("playing", SysValue::Bool(false)), field("status", SysValue::Text("none".into())), field("title", SysValue::Text(String::new())), field("artist", SysValue::Text(String::new())), field("album", SysValue::Text(String::new())), field("length", SysValue::Num(0.0)), field("position", SysValue::Num(0.0)), field("rate", SysValue::Num(1.0)), field("can_seek", SysValue::Bool(false)), field("art", SysValue::Text(String::new())), field("player", SysValue::Text(String::new())), field("players", SysValue::List(Vec::new()))]);
     };
+    let playing = status == "playing";
     let metadata: HashMap<String, OwnedValue> = p.get_property("Metadata").unwrap_or_default();
     let from_metadata = |k: &str| SysValue::Text(metadata.get(k).map(text).unwrap_or_default());
     SysValue::Map(vec![
         field("playing", SysValue::Bool(playing)),
+        field("status", SysValue::Text(status)),
         field("title", from_metadata("xesam:title")),
         field("artist", from_metadata("xesam:artist")),
         field("album", from_metadata("xesam:album")),
@@ -418,5 +464,24 @@ mod tests {
         assert_eq!(art_path_in("data:image/png;base64,iVBORw0KGgo=", &dir), p);
         assert!(art_path_in("data:image/svg+xml;base64,PHN2Zy8+", &dir).ends_with(".svg"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playback_status_and_selection_prefer_active_players_over_stopped() {
+        assert_eq!(normalize_status("Playing"), "playing");
+        assert_eq!(normalize_status("Paused"), "paused");
+        assert_eq!(normalize_status("Stopped"), "stopped");
+        assert_eq!(normalize_status(""), "stopped");
+
+        let names = vec![
+            "org.mpris.MediaPlayer2.chromium.instance1".to_owned(),
+            "org.mpris.MediaPlayer2.spotify".to_owned(),
+        ];
+        let statuses = vec!["stopped".to_owned(), "paused".to_owned()];
+        assert_eq!(select_player(&names, &statuses, "org.mpris.MediaPlayer2.chromium.instance1"), Some(1));
+        let both_stopped = vec!["stopped".to_owned(), "stopped".to_owned()];
+        assert_eq!(select_player(&names, &both_stopped, "org.mpris.MediaPlayer2.spotify"), Some(1));
+        assert_eq!(select_player(&names[..1], &both_stopped[..1], ""), Some(0));
+        assert_eq!(select_player(&[], &[], ""), None);
     }
 }

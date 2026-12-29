@@ -42,7 +42,7 @@ scene Services {
         pairing_name: text
         pairing_code: text
     }
-    service media as song { playing: bool; title: text; artist: text; album: text; length: number; position: number; rate: number; can_seek: bool; art: text; player: text }
+    service media as song { playing: bool; status: none | playing | paused | stopped; title: text; artist: text; album: text; length: number; position: number; rate: number; can_seek: bool; art: text; player: text }
     service window as win { title: text; class: text; fullscreen: bool; maximized: bool }
     service thumbnails as thumbs { capturing: bool }
 

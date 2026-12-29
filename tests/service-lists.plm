@@ -18,7 +18,7 @@ scene ServiceLists {
     model icons max 12 { key: text; title: text; icon: image 18, 18; tooltip: text; tooltip_body: text }
     model notices max 14 { app: text; title: text; body: text; image: image 32, 32; time: number }
     model missed max 20 { app: text; title: text }
-    model choices max 8 { id: text; name: text; playing: bool; chosen: bool }
+    model choices max 8 { id: text; name: text; playing: bool; status: text; chosen: bool }
 
     service network as net { online: bool; networks: nets }
     service bluetooth as bt { powered: bool; devices: gadgets }

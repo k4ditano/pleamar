@@ -447,6 +447,7 @@ What each service brings is in the vocabulary (§17), and **asking it for what i
 | `polkit.error` | `none`, or `wrong` after an answer that was not it |
 | `bluetooth.pairing` | `none`, or what pairing a device asks: `pin`, `passkey`, `confirm`, `display` or `authorize`; `bluetooth.pairing_code` the code to compare or type, `pairing_id` which question it is, and `pairing_address`, `pairing_name` which device. Declaring `pairing` (with `services: "bluetooth.*"`) is what makes pairing ask this scene; a scene that does not declare it is never asked. Answered from the logic, naming the `pairing_id`: `bluetooth.answer`, `bluetooth.confirm`, `bluetooth.cancel` |
 | `network.error` | why the last attempt to join a network did not get in: `none` (it did, or none was made), `password` (wrong, or none given), `timeout`, `unsupported`, `busy` or `failed`. With iwd; with NetworkManager it stays `none`, and a network that was not joined is one that never turns `active` |
+| `media.status` | `none` when there is no player, or what the player says: `playing`, `paused` or `stopped` |
 | the `bool` ones | `muted`, `charging`, `present`, `online`, `playing`, `can_seek` |
  Whatever does not come in a report stays as it was.
 
@@ -469,7 +470,7 @@ service tray { list: icons }
 | `network` | `networks`: `{ ssid, strength, secure, known, active }`, the strongest first |
 | `bluetooth` | `devices`: `{ name, address, paired, connected, battery, icon }` |
 | `audio` | `outputs` · `inputs`: `{ id, name, default }`; `apps`: `{ id, name, icon, binary, title, volume, muted, playing }`, what is playing, one per stream |
-| `media` | `players`: `{ id, name, playing, chosen }`, by bus name |
+| `media` | `players`: `{ id, name, playing, status, chosen }`, by bus name |
 | `window` | `list`: `{ id, title, class, monitor, active, minimized, fullscreen, maximized }` (compositors with wlr-foreign-toplevel) |
 | `workspaces` | `list`: `{ id, name, windows, monitor, active }` |
 | `apps` | `list`: `{ name, exec, icon, id, wmclass, local_name, categories, generic_name, comment, keywords, terminal, actions }`; `actions`: `{ id, name, local_name, exec, icon }` |
@@ -485,7 +486,7 @@ out. `nets.count` is how many fit, `nets.total` how many came.
 report comes back with the new `default` set. A desktop sound panel needs this:
 without it only the volume of whatever was already there can be moved.
 
-**Which player.** `media` reports one player: the one playing; if none is, the one that played last (a pause does not move it); before anything has played, the first.
+**Which player.** `media` reports one player: the one playing; if none is, the one that played last (if not stopped, else a paused one, else the last or the first).
 `players`, above, is all of them, and `name` is what each calls itself, which
 tells two phones through KDE Connect apart where `player` cannot.
 `sys.call("media.choose", id)` pins one: it is reported, and `media.toggle`,
@@ -2741,7 +2742,7 @@ services.battery: present percent charging
 services.brightness: present level
 services.network: online kind name strength wifi error networks
 services.bluetooth: present powered discovering devices pairing pairing_id pairing_address pairing_name pairing_code
-services.media: playing title artist album length position rate can_seek art player players
+services.media: playing status title artist album length position rate can_seek art player players
 services.window: title class monitor fullscreen maximized list
 services.thumbnails: list capturing
 services.video: picture path loaded playing ended position duration width height has_sound volume muted looping speed audio_tracks audio_track audio_name subtitles subtitle subtitle_name error
