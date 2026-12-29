@@ -860,10 +860,12 @@ pub fn run(
     let mut purge = crate::alloc_report::IdlePurge::new(crate::clock::now());
     let mut memory_every = crate::alloc_report::Every::new(crate::clock::now());
     let mut next_appointment: Option<Instant> = None;
-    // The scene's `time`, read by what is drawn only in steps (`floor(time * 12)`), rested
-    // till its next step: from when (the `seen` of the round that rested). The next round
-    // moves it on by all that went by, not by a refresh as anything else that turns.
-    let mut clock_owed: Option<Instant> = None;
+    // The scene's `time`, read by what is drawn only in steps (`floor(time * 12)`) or by nothing
+    // seen (a closed panel), rested: from when (the `seen` of the round that rested), and how fast it
+    // turned. The next round moves it on by all that went by, not by a refresh as anything else
+    // that turns, and before its rules run: `on change song.position { heard = time }` woke the
+    // scene and kept the `time` of the last step, up to a second old.
+    let mut clock_owed: Option<(Instant, f32)> = None;
     // (`PLEAMAR_CHECK_SHORTCUTS`, filmed: a film makes every frame.) Where the scene would have
     // rested, until when: up to there nothing drawn may change.
     let mut rests_until: Option<Instant> = None;
@@ -3934,7 +3936,13 @@ pub fn run(
             last = seen.checked_sub(step).unwrap_or(last);
         }
         let dt = (seen - last).as_secs_f32();
-        let clock_dt = clock_owed.take().map_or(dt, |from| (seen - from).as_secs_f32().max(dt));
+        if let (Some((from, speed)), Some(p), false) = (clock_owed.take(), scene.clock, reduced_motion) {
+            // All but this frame's own step, which `Advance` takes below as in any other round.
+            let owed = speed * ((seen - from).as_secs_f32() - dt).max(0.0);
+            let a = &mut props[p.0 as usize];
+            a.x += owed;
+            a.target += owed;
+        }
         // `input.idle`: the seconds since the person last moved the mouse over the scene,
         // pressed, scrolled or typed in it (anywhere, in a scene that names `cursor.x`, as
         // for `on idle`). Worked out in every round that happens; it is no reason for one.
@@ -5753,10 +5761,9 @@ pub fn run(
         // something sees what it moves, known once the drawing is put together (below). A blink
         // nobody sees opens and closes the eye whenever a round comes for something else.
         let mut blink_wakes: Vec<(PropId, Instant)> = Vec::new();
-        // How fast the scene's `time` turns (1 a second, 0 with reduced motion), and whether the
-        // drawing read it this round only in steps (see `clock_owed`).
+        // How fast the scene's `time` turns (1 a second, 0 with reduced motion or where only
+        // shaders that are not drawn read it): what a rest will owe it (see `clock_owed`).
         let mut clock_speed = 0.0f32;
-        let mut clock_stepped = false;
         follows.begin(&scene.behaviors);
         lap!(24);
         readers.look(1, &scene.behaviors, &mut facts, &mut props, &absent_behaviors);
@@ -5994,12 +6001,9 @@ pub fn run(
                             // together: a rule that sends it back to 0 midway is obeyed,
                             // and it goes on turning from there.
                             let a = &mut props[prop.0 as usize];
-                            let dt = if scene.clock == Some(*prop) {
+                            if scene.clock == Some(*prop) {
                                 clock_speed = v;
-                                clock_dt
-                            } else {
-                                dt
-                            };
+                            }
                             a.x += v * dt;
                             a.target += v * dt;
                             if v.abs() > 1e-4 {
@@ -7259,7 +7263,6 @@ pub fn run(
             if scene.clock == Some(p) && clock_speed > 0.0 && onlookers.seen(p.0, &compose_seen) {
                 match clock_fed.next(&scene, &mut onlookers, &compose_seen, &sleepers, lazy_rt.slot_props(&scene), Ctx { props: &props, facts: &facts, seen: None }) {
                     Ok(next) => {
-                        clock_stepped = true;
                         if next.is_finite() {
                             let left = ((next - props[p.0 as usize].x) / clock_speed).clamp(0.0, 3600.0);
                             appointments.push(seen + Duration::from_secs_f32(left));
@@ -9020,8 +9023,8 @@ pub fn run(
         }
         if still && !film_only {
             props.settle_all();
-            if clock_stepped {
-                clock_owed = Some(seen);
+            if clock_speed > 0.0 {
+                clock_owed = Some((seen, clock_speed));
             }
             cycle.close();
             next_appointment = appointments.iter().min().copied();

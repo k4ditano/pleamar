@@ -430,8 +430,10 @@ back with its own bounce.
 ## How far into the song
 
 `media.position` is where the player said it was, the last time it said
-anything: on a new song, a pause, a seek, a change of `rate`. In between,
-nobody asks it again. The scene carries it on with its own clock while the song
+anything: on a new song, a pause, a seek, a change of `rate`. It is asked once
+more a second later, for a player that announces a song before it sounds (up to
+three times, if it is not where the scene has got to), and then nobody asks it
+again. The scene carries it on with its own clock while the song
 plays, and keeps the moment it heard it, in `time`, to know how far to carry it:
 
 ```plm
@@ -443,6 +445,8 @@ scene Progress {
 
     fact heard: number = 0                      // `time` when the position last came in
     on change song.position { heard = time }
+    on change song.playing { heard = time }     // resumed at the second it was paused at
+    on change song.length { heard = time }      // another song, starting where this one had
     let elapsed = min(song.position + if(song.playing, (time - heard) * song.rate, 0), song.length)
 
     prop done = 0 ~120ms                        // the jumps of a seek, eased

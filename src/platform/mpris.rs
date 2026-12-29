@@ -10,7 +10,10 @@
 //!
 //! MPRIS does not signal `Position` as it moves, so it is read whenever something
 //! else is reported, and on `Seeked`. Between reports the scene carries it on with
-//! its own clock, at `rate`, while `playing`: nothing here polls.
+//! its own clock, at `rate`, while `playing`. A player may announce a song before it sounds, and
+//! say nothing once it does: a second after a report of one playing, `Position` alone is asked
+//! again, and reported if it is not where the scene has carried it. Once it agrees nothing more
+//! is asked, nor after `CHECKS` times: nothing here polls.
 //!
 //! `media.seek` moves it, where the player says it can (`can_seek`): `SetPosition` with the song's
 //! `mpris:trackid`, the way the spec asks for a place in the song, or `Seek` by the difference
@@ -19,8 +22,9 @@
 
 use super::SysValue;
 use std::collections::HashMap;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{RecvTimeoutError, Sender};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use zbus::blocking::{fdo::DBusProxy, Connection, MessageIterator, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 use zbus::MatchRule;
@@ -210,41 +214,74 @@ fn jump(to: f64, now: f64, length: f64, track: Option<OwnedObjectPath>) -> Jump 
     }
 }
 
-fn now(c: &Connection) -> SysValue {
+/// How long after a report `Position` is asked again, how many times at most until it agrees, and
+/// by how many seconds it may differ (some players round it).
+const CHECK_AFTER: Duration = Duration::from_secs(1);
+const CHECKS: u8 = 3;
+const AGREES: f64 = 0.25;
+
+/// What the last report of a song playing said of where it was: what the scene carries on.
+struct Carried {
+    player: String,
+    position: f64,
+    rate: f64,
+    at: Instant,
+}
+
+/// Whether a player that says it is at `now` is not where a scene has carried it, `since` seconds
+/// after hearing `said`.
+fn strayed(said: f64, rate: f64, since: f64, now: f64) -> bool {
+    (said + rate * since - now).abs() > AGREES
+}
+
+/// `Position` as it is now: a `Proxy` keeps what it was first told. `None` if the player does not say.
+fn position_again(c: &Connection, player: &str) -> Option<f64> {
+    let answer = c.call_method(Some(player), PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(PLAYER, "Position")).ok()?;
+    answer.body().deserialize::<OwnedValue>().ok().map(|v| seconds(&v))
+}
+
+/// The report, and what the scene carries on from it if a song is playing.
+fn now(c: &Connection) -> (SysValue, Option<Carried>) {
     let field = |k: &str, v: SysValue| (k.to_owned(), v);
     let Some((name, p, status)) = active_player(c) else {
-        return SysValue::Map(vec![field("playing", SysValue::Bool(false)), field("status", SysValue::Text("none".into())), field("title", SysValue::Text(String::new())), field("artist", SysValue::Text(String::new())), field("album", SysValue::Text(String::new())), field("length", SysValue::Num(0.0)), field("position", SysValue::Num(0.0)), field("rate", SysValue::Num(1.0)), field("can_seek", SysValue::Bool(false)), field("art", SysValue::Text(String::new())), field("player", SysValue::Text(String::new())), field("players", SysValue::List(Vec::new()))]);
+        return (SysValue::Map(vec![field("playing", SysValue::Bool(false)), field("status", SysValue::Text("none".into())), field("title", SysValue::Text(String::new())), field("artist", SysValue::Text(String::new())), field("album", SysValue::Text(String::new())), field("length", SysValue::Num(0.0)), field("position", SysValue::Num(0.0)), field("rate", SysValue::Num(1.0)), field("can_seek", SysValue::Bool(false)), field("art", SysValue::Text(String::new())), field("player", SysValue::Text(String::new())), field("players", SysValue::List(Vec::new()))]), None);
     };
+    let at = Instant::now();
     let playing = status == "playing";
+    let position = position(&p);
+    // The spec's default; a player that cannot change it may leave it out.
+    let rate = p.get_property::<f64>("Rate").unwrap_or(1.0);
     let metadata: HashMap<String, OwnedValue> = p.get_property("Metadata").unwrap_or_default();
     let from_metadata = |k: &str| SysValue::Text(metadata.get(k).map(text).unwrap_or_default());
-    SysValue::Map(vec![
+    let report = SysValue::Map(vec![
         field("playing", SysValue::Bool(playing)),
         field("status", SysValue::Text(status)),
         field("title", from_metadata("xesam:title")),
         field("artist", from_metadata("xesam:artist")),
         field("album", from_metadata("xesam:album")),
         field("length", SysValue::Num(metadata.get("mpris:length").map(seconds).unwrap_or(0.0))),
-        field("position", SysValue::Num(position(&p))),
-        // The spec's default; a player that cannot change it may leave it out.
-        field("rate", SysValue::Num(p.get_property::<f64>("Rate").unwrap_or(1.0))),
+        field("position", SysValue::Num(position)),
+        field("rate", SysValue::Num(rate)),
         field("can_seek", SysValue::Bool(can_seek(&p))),
         field("art", SysValue::Text(metadata.get("mpris:artUrl").map(text).map_or_else(String::new, |u| art_path(&u)))),
         field("player", SysValue::Text(name.trim_start_matches(PREFIX).split('.').next().unwrap_or_default().to_owned())),
         field("players", all_players(c)),
-    ])
+    ]);
+    (report, playing.then_some(Carried { player: name, position, rate, at }))
 }
 
 pub fn service(dispatch: Box<dyn Fn(SysValue) + Send>) -> bool {
     let Ok(c) = Connection::session() else { return false };
     std::thread::Builder::new().name("media".into()).spawn(move || {
         let mut last = String::new();
-        let mut report = |c: &Connection| {
-            let v = now(c);
+        // Said only if something changed: what was already carried goes on being it if not.
+        let mut report = |c: &Connection, carried: &mut Option<Carried>| {
+            let (v, playing) = now(c);
             let fingerprint = format!("{v:?}");
-            if fingerprint != last { last = fingerprint; dispatch(v) }
+            if fingerprint != last { last = fingerprint; *carried = playing; dispatch(v) }
         };
-        report(&c);
+        let mut carried = None;
+        report(&c, &mut carried);
         // Three things matter: a player changing something, one jumping to another
         // point of the song (`Seeked`, the only time the position says it moved),
         // and one appearing or going away.
@@ -263,11 +300,28 @@ pub fn service(dispatch: Box<dyn Fn(SysValue) + Send>) -> bool {
             });
         }
         drop(tx);
-        while rx.recv().is_ok() {
-            // A song change is several signals in a row: it is reported once.
-            std::thread::sleep(std::time::Duration::from_millis(40));
-            while rx.try_recv().is_ok() {}
-            report(&c);
+        let mut checks = CHECKS;
+        loop {
+            let to_check = carried.as_ref().filter(|_| checks > 0);
+            let heard = match to_check {
+                Some(_) => rx.recv_timeout(CHECK_AFTER),
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match (heard, to_check) {
+                (Ok(()), _) => {
+                    // A song change is several signals in a row: it is reported once.
+                    std::thread::sleep(Duration::from_millis(40));
+                    while rx.try_recv().is_ok() {}
+                    report(&c, &mut carried);
+                    checks = CHECKS;
+                }
+                (Err(RecvTimeoutError::Timeout), Some(k)) => {
+                    checks -= 1;
+                    let astray = position_again(&c, &k.player).is_some_and(|p| strayed(k.position, k.rate, k.at.elapsed().as_secs_f64(), p));
+                    if astray { report(&c, &mut carried) } else { checks = 0 }
+                }
+                _ => break,
+            }
         }
     }).is_ok()
 }
@@ -433,6 +487,19 @@ mod tests {
         assert_eq!(jump(400.0, 10.0, 300.0, None), Jump::By(289_500_000));
         assert_eq!(jump(300.0, 10.0, 300.0, None), Jump::By(289_500_000));
         assert_eq!(jump(5.0, 0.0, 0.3, None), Jump::By(0));
+    }
+
+    #[test]
+    fn a_song_that_started_late_is_not_where_the_scene_carried_it() {
+        // Announced at 0, and still at 0 a second later: it had not sounded yet.
+        assert!(strayed(0.0, 1.0, 1.0, 0.0));
+        assert!(strayed(0.0, 1.0, 1.0, 0.4));
+        // The old song's place, said with the new title.
+        assert!(strayed(187.0, 1.0, 1.0, 0.9));
+        // On time, a little off, or at another speed.
+        assert!(!strayed(42.0, 1.0, 1.0, 43.0));
+        assert!(!strayed(42.0, 1.0, 1.05, 42.9));
+        assert!(!strayed(42.0, 1.5, 1.0, 43.5));
     }
 
     #[test]
