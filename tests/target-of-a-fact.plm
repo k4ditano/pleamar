@@ -1,0 +1,7 @@
+// expect: error «there is no property called 'goal'»
+// Only a property heads anywhere: a fact is what it is.
+scene A {
+    surface { size: 100, 100 }
+    fact goal = 3
+    box { from: target(goal), 0; size: 10, 10; color: #ffffff }
+}

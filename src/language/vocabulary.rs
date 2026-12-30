@@ -48,7 +48,7 @@ pub const PROPERTIES: &[(&str, &[&str])] = &[
     ("layout", &["at", "anchor", "gap", "padding", "align", "fill", "border", "glass", "lens", "shine", "refraction", "dispersion", "dome", "ripple", "frost", "smoke", "milk", "tint", "vivid", "mirror", "highlight", "corner", "steps", "show", "opacity", "cursor", "view", "step", "stick", "keep", "inertia", "content", "wrap", "size", "grow", "place"]),
 ];
 
-pub const FUNCTIONS: &[&str] = &["min", "max", "abs", "floor", "ceil", "sin", "cos", "clamp", "smooth", "mix", "if", "vel", "sqrt", "pow", "fract", "mod", "sign", "round", "exp", "log", "tan", "atan2", "length", "noise", "random", "pick", "rgb"];
+pub const FUNCTIONS: &[&str] = &["min", "max", "abs", "floor", "ceil", "sin", "cos", "clamp", "smooth", "mix", "if", "vel", "target", "sqrt", "pow", "fract", "mod", "sign", "round", "exp", "log", "tan", "atan2", "length", "noise", "random", "pick", "rgb"];
 /// Inside a hole of a text.
 pub const TEXT_FUNCTIONS: &[&str] = &["upper", "lower"];
 /// What can go after `on`. Any other word is the name of an event.

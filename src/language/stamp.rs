@@ -1341,6 +1341,7 @@ impl<'c, 'a> Reloc<'c, 'a> {
             K(_) | Letter(_) | Payload => e.clone(),
             P(p) => P(self.prop(*p)),
             Vel(p) => Vel(self.prop(*p)),
+            Target(p) => Target(self.prop(*p)),
             H(h) => H(self.fact(*h)),
             Add(a, b) => Add(self.kid(a), self.kid(b)),
             Sub(a, b) => Sub(self.kid(a), self.kid(b)),

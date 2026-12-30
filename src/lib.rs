@@ -185,7 +185,7 @@ pub fn scene_parts_bytes(s: &mut scene::Scene) -> Vec<(String, f64, f64)> {
         use scene::{Expr, Instr};
         use shapes::Shape;
         let mut n = [[0usize; 2]; 4];
-        let mut count = |k: usize, e: &Expr| n[k][usize::from(!matches!(e, Expr::K(_) | Expr::P(_) | Expr::H(_) | Expr::Vel(_)))] += 1;
+        let mut count = |k: usize, e: &Expr| n[k][usize::from(!matches!(e, Expr::K(_) | Expr::P(_) | Expr::H(_) | Expr::Vel(_) | Expr::Target(_)))] += 1;
         fn shape_exprs<'a>(s: &'a Shape, out: &mut Vec<&'a scene::Kid>) {
             match s {
                 Shape::Ellipse { center, radius, scale } => out.extend([&center.0, &center.1, radius, &scale.0, &scale.1]),

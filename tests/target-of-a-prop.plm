@@ -1,0 +1,30 @@
+// Where a property is heading: in a rule, in a `let`, drawn, in each copy, in each row and of a list's scroll.
+language 0.18
+scene A {
+    surface { size: 600, 200; anchor: top; level: overlay }
+    model rows max 3 { name: text }
+    prop x = 0 ~400ms
+    fact seen = 0
+    let left = target(x) - x
+    zone box pad { from: 0, 0; size: 290, 200 }
+    on scroll pad { x: clamp(target(x) - wheel * 100, 0, 1000) }
+    on change target(x) while target(x) > 500 { seen = target(x) }
+    box { from: x, 20; size: 40 + abs(left) * 0.01, 40; color: #3060c0 }
+    box { from: target(x), 80; size: 4, 40; color: #ffffff; show: target(x) != x }
+    column list { at: 10, 10; view: 200, 100
+        repeat k in 0..20 { text "row {k}" { size: 12; weight: 400; color: #ffffff } }
+    }
+    on press pad { list.scroll: target(list.scroll) + 40 }
+    repeat k in 0..3 {
+        prop lift$k = 0 ~200ms
+        zone box card$k { from: 300 + k * 60, 140; size: 50, 50 }
+        on press card$k { lift$k: target(lift$k) + 10 }
+        box { from: 300 + k * 60, 140 - lift$k; size: 50, 50; color: #c06030; opacity: 1 - target(lift$k) * 0.01 }
+    }
+    for r in rows {
+        prop r.up = 0 ~200ms
+        zone box r.hit { from: 300 + r.index * 60, 20; size: 50, 50 }
+        on press r.hit { r.up: target(r.up) + 10 }
+        box { from: 300 + r.index * 60, 20 - r.up; size: 50, 50; color: #30c060; opacity: 1 - target(r.up) * 0.01 }
+    }
+}

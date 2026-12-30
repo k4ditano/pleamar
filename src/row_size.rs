@@ -368,7 +368,7 @@ impl Pull<'_> {
         use crate::scene::Expr::*;
         let of = |e: &Expr| match e {
             K(_) | H(_) => true,
-            P(p) | Vel(p) => !self.plan.dear.contains(&p.0),
+            P(p) | Vel(p) | Target(p) => !self.plan.dear.contains(&p.0),
             _ if deep == 0 => false,
             Abs(a) | Floor(a) | Ceil(a) | Not(a) | Smoothstep(_, _, a) => self.cheap(a, deep - 1),
             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b) | Max(a, b) | Gt(a, b) | And(a, b) | Or(a, b) => self.cheap(a, deep - 1) && self.cheap(b, deep - 1),
@@ -387,6 +387,7 @@ impl Pull<'_> {
             K(v) => *v,
             P(p) => self.prop(p.0),
             Vel(p) => { self.prop(p.0); self.at.props[p.0 as usize].v }
+            Target(p) => { self.prop(p.0); self.at.props[p.0 as usize].target }
             H(h) => self.fact(h.0),
             Add(a, b) => self.kid(a) + self.kid(b),
             Sub(a, b) => self.kid(a) - self.kid(b),

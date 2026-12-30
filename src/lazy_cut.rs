@@ -172,7 +172,7 @@ fn mapped(e: &Expr, f: &mut impl FnMut(&Expr) -> Expr) -> Expr {
     use Expr::*;
     let mut k = |x: &Kid| Kid::new(f(&x.get()));
     match e {
-        K(_) | P(_) | H(_) | Vel(_) | Letter(_) | Payload => e.clone(),
+        K(_) | P(_) | H(_) | Vel(_) | Target(_) | Letter(_) | Payload => e.clone(),
         Add(a, b) => Add(k(a), k(b)),
         Sub(a, b) => Sub(k(a), k(b)),
         Mul(a, b) => Mul(k(a), k(b)),
@@ -296,7 +296,7 @@ impl<'a> Reader<'a> {
                 let to = self.made(*p).unwrap().0;
                 self.classes_of(to, out, when, deep + 1)
             }
-            Letter(_) | Payload | Vel(_) => false,
+            Letter(_) | Payload | Vel(_) | Target(_) => false,
             _ => {
                 let Some(w) = words(e) else { return false };
                 let Some(mut is) = self.now(e) else { return false };
@@ -394,7 +394,7 @@ impl<'a> Reader<'a> {
         };
         match e {
             K(_) | Letter(_) | Payload => {}
-            P(p) | Vel(p) => out.push((false, p.0, guard)),
+            P(p) | Vel(p) | Target(p) => out.push((false, p.0, guard)),
             H(h) => out.push((true, h.0, guard)),
             Mul(a, b) | And(a, b) => {
                 let (za, zb) = (self.zero_kid(a, 0), self.zero_kid(b, 0));

@@ -2,6 +2,11 @@
 
 The highlights of each line of releases; every release, with what changed, is in [Releases](https://github.com/k4ditano/pleamar/releases).
 
+- **Language 0.18: where a property is heading, `target(prop)`.** In a rule `x` is where the
+  property is now, halfway while it moves, so a wheel notch during a long move brought its goal
+  closer and it braked. `on scroll strip { x: clamp(target(x) - wheel * 100, 0, 1000) }` adds
+  each notch to where it was going. Reference, 13.
+
 - **Big scenes read faster.** A scene that mounts many units with a model (twenty tables in a
   chat) is compiled several times faster: each mount looked for its model's fields among all the
   facts of the scene. And `PLEAMAR_MEMORY=1` says what the card holds, beside the heap.

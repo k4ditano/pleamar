@@ -689,7 +689,7 @@ impl NodeKey {
         let w = |k: &Kid| k.0.get();
         let key = |kind: u8, op: u8, numbers: u64, kids: [usize; 3]| Some(NodeKey { kind, op, numbers, kids });
         match e {
-            K(_) | P(_) | H(_) | Vel(_) | Letter(_) | Payload | Pick(..) => None,
+            K(_) | P(_) | H(_) | Vel(_) | Target(_) | Letter(_) | Payload | Pick(..) => None,
             Add(a, b) => key(4, 0, 0, [w(a), w(b), 0]),
             Sub(a, b) => key(5, 0, 0, [w(a), w(b), 0]),
             Mul(a, b) => key(6, 0, 0, [w(a), w(b), 0]),
@@ -906,6 +906,7 @@ impl Kid {
     const VEL: usize = 4;
     const LETTER: usize = 5;
     const PAYLOAD: usize = 6;
+    const TARGET: usize = 7;
     const TAG: usize = 7;
 
     /// A leaf in place; anything else in a node (the one already made like it, while a
@@ -919,6 +920,7 @@ impl Kid {
                 Expr::P(p) => return leaf(Self::P, p.0),
                 Expr::H(h) => return leaf(Self::H, h.0),
                 Expr::Vel(p) => return leaf(Self::VEL, p.0),
+                Expr::Target(p) => return leaf(Self::TARGET, p.0),
                 Expr::Letter(k) => return leaf(Self::LETTER, k as u32),
                 Expr::Payload => return leaf(Self::PAYLOAD, 0),
                 _ => {}
@@ -979,6 +981,7 @@ impl Kid {
             Self::P => KidRef::Leaf(Expr::P(PropId(value))),
             Self::H => KidRef::Leaf(Expr::H(FactId(value))),
             Self::VEL => KidRef::Leaf(Expr::Vel(PropId(value))),
+            Self::TARGET => KidRef::Leaf(Expr::Target(PropId(value))),
             Self::LETTER => KidRef::Leaf(Expr::Letter(value as u8)),
             _ => KidRef::Leaf(Expr::Payload),
         }
@@ -1110,7 +1113,7 @@ impl serde::Deserialize<'static> for Kid {
         match On::deserialize(d)? {
             On::Leaf(w) => {
                 let w = usize::try_from(w).map_err(D::Error::custom)?;
-                if w & Kid::TAG == 0 || w & Kid::TAG > Kid::PAYLOAD {
+                if w & Kid::TAG == 0 {
                     return Err(D::Error::custom("a leaf without its kind"));
                 }
                 Ok(Kid::word(w))
@@ -1135,6 +1138,8 @@ pub enum Expr {
     H(FactId),
     /// The velocity of a property: the render knows it, the logic does not.
     Vel(PropId),
+    /// Where a property is heading: the value it was last sent to. At rest, its value.
+    Target(PropId),
     Add(Kid, Kid),
     Sub(Kid, Kid),
     Mul(Kid, Kid),
@@ -1225,6 +1230,7 @@ impl Expr {
             Vel(p) => out.extend([3, p.0 as u64]),
             Letter(k) => out.extend([4, *k as u64]),
             Payload => out.push(5),
+            Target(p) => out.extend([8, p.0 as u64]),
             Pick(..) => return false,
             Smoothstep(a, b, x) => out.extend([6, a.to_bits() as u64, b.to_bits() as u64, w(x)]),
             Mix(a, b, t) => out.extend([7, w(a), w(b), w(t)]),
@@ -1236,7 +1242,7 @@ impl Expr {
         true
     }
 
-    /// What it reads: the properties (their value or their speed) and the
+    /// What it reads: the properties (their value, their speed or where they head) and the
     /// facts. Nothing else goes into it —no clock, no chance—, so with those the
     /// same, it is worth the same.
     /// Whether it depends on nothing but the facts and properties `inputs` gives:
@@ -1245,7 +1251,7 @@ impl Expr {
     pub fn only_inputs(&self) -> bool {
         match self {
             Expr::Payload | Expr::Letter(_) => false,
-            Expr::K(_) | Expr::P(_) | Expr::Vel(_) | Expr::H(_) => true,
+            Expr::K(_) | Expr::P(_) | Expr::Vel(_) | Expr::Target(_) | Expr::H(_) => true,
             Expr::Abs(a) | Expr::Floor(a) | Expr::Sin(a) | Expr::Cos(a) | Expr::Ceil(a) | Expr::Not(a) | Expr::Un(_, a) | Expr::Smoothstep(_, _, a) => a.only_inputs(),
             Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) | Expr::Min(a, b) | Expr::Max(a, b) | Expr::Gt(a, b) | Expr::And(a, b) | Expr::Or(a, b) | Expr::Bin(_, a, b) => a.only_inputs() && b.only_inputs(),
             Expr::Mix(a, b, t) => a.only_inputs() && b.only_inputs() && t.only_inputs(),
@@ -1255,7 +1261,7 @@ impl Expr {
 
     pub fn inputs(&self, props: &mut Vec<u32>, facts: &mut Vec<u32>) {
         match self {
-            Expr::P(p) | Expr::Vel(p) => {
+            Expr::P(p) | Expr::Vel(p) | Expr::Target(p) => {
                 if !props.contains(&p.0) {
                     props.push(p.0);
                 }
@@ -1422,6 +1428,7 @@ impl Expr {
             K(_) | H(_) | Letter(_) | Payload => None,
             P(p) => to(*p).map(P),
             Vel(p) => to(*p).map(Vel),
+            Target(p) => to(*p).map(Target),
             Add(a, b) => two(a, b, &Add),
             Sub(a, b) => two(a, b, &Sub),
             Mul(a, b) => two(a, b, &Mul),
@@ -1462,7 +1469,7 @@ impl Expr {
         let f = |a: f32, b: f32| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
         match (self, o) {
             (K(a), K(b)) => f(*a, *b),
-            (P(a), P(b)) | (Vel(a), Vel(b)) => a == b,
+            (P(a), P(b)) | (Vel(a), Vel(b)) | (Target(a), Target(b)) => a == b,
             (H(a), H(b)) => a == b,
             (Add(a, b), Add(c, d)) | (Sub(a, b), Sub(c, d)) | (Mul(a, b), Mul(c, d)) | (Div(a, b), Div(c, d)) | (Min(a, b), Min(c, d)) | (Max(a, b), Max(c, d)) | (Gt(a, b), Gt(c, d)) | (And(a, b), And(c, d)) | (Or(a, b), Or(c, d)) => k(a, c) && k(b, d),
             (Abs(a), Abs(b)) | (Floor(a), Floor(b)) | (Sin(a), Sin(b)) | (Cos(a), Cos(b)) | (Ceil(a), Ceil(b)) | (Not(a), Not(b)) => k(a, b),
@@ -1485,12 +1492,12 @@ impl Expr {
         h.write_u8(match self {
             K(_) => 0, P(_) => 1, H(_) => 2, Vel(_) => 3, Add(..) => 4, Sub(..) => 5, Mul(..) => 6, Div(..) => 7, Min(..) => 8, Max(..) => 9,
             Abs(_) => 10, Floor(_) => 11, Sin(_) => 12, Cos(_) => 13, Ceil(_) => 14, Smoothstep(..) => 15, Mix(..) => 16, Gt(..) => 17,
-            And(..) => 18, Or(..) => 19, Not(_) => 20, Un(..) => 21, Bin(..) => 22, Letter(_) => 23, Pick(..) => 24, Payload => 25,
+            And(..) => 18, Or(..) => 19, Not(_) => 20, Un(..) => 21, Bin(..) => 22, Letter(_) => 23, Pick(..) => 24, Payload => 25, Target(_) => 26,
         });
         let kid = |k: &Kid, h: &mut S| (*k.get()).same_hash(h);
         match self {
             K(x) => f(*x, h),
-            P(p) | Vel(p) => h.write_u32(p.0),
+            P(p) | Vel(p) | Target(p) => h.write_u32(p.0),
             H(x) => h.write_u32(x.0),
             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b) | Max(a, b) | Gt(a, b) | And(a, b) | Or(a, b) => {
                 kid(a, h);
@@ -1668,7 +1675,7 @@ impl Expr {
         };
         let two = |x: &Kid, y: &Kid| (x.get().span(c, a), y.get().span(c, a));
         match self {
-            K(_) | H(_) | Vel(_) | Letter(_) | Payload => span_of(&[self.raw(c)]),
+            K(_) | H(_) | Vel(_) | Target(_) | Letter(_) | Payload => span_of(&[self.raw(c)]),
             P(p) if p.0 == a.clock => {
                 self.raw(c);
                 (a.from, a.to)
@@ -1844,6 +1851,12 @@ impl Expr {
                 }
                 c.props[p.0 as usize].v
             }
+            Target(p) => {
+                if let Some(s) = c.seen {
+                    s.prop(p.0 as usize);
+                }
+                c.props[p.0 as usize].target
+            }
             Add(a, b) => a.raw(c) + b.raw(c),
             Sub(a, b) => a.raw(c) - b.raw(c),
             Mul(a, b) => a.raw(c) * b.raw(c),
@@ -1909,7 +1922,7 @@ impl Expr {
     pub fn reads(&self, f: impl Fn(FactId) -> bool + Copy) -> bool {
         use Expr::*;
         match self {
-            K(_) | P(_) | Vel(_) | Letter(_) | Payload => false,
+            K(_) | P(_) | Vel(_) | Target(_) | Letter(_) | Payload => false,
             H(h) => f(*h),
             Abs(a) | Floor(a) | Sin(a) | Cos(a) | Ceil(a) | Not(a) | Smoothstep(_, _, a) | Un(_, a) => a.reads(f),
             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b) | Max(a, b) | Gt(a, b) | And(a, b) | Or(a, b) | Bin(_, a, b) => a.reads(f) || b.reads(f),
@@ -1920,7 +1933,7 @@ impl Expr {
     pub fn node_count(&self) -> usize {
         use Expr::*;
         match self {
-            K(_) | P(_) | H(_) | Vel(_) | Letter(_) | Payload => 1,
+            K(_) | P(_) | H(_) | Vel(_) | Target(_) | Letter(_) | Payload => 1,
             Abs(a) | Floor(a) | Sin(a) | Cos(a) | Ceil(a) | Not(a) | Smoothstep(_, _, a) | Un(_, a) => 1 + a.node_count(),
             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b) | Max(a, b) | Gt(a, b) | And(a, b) | Or(a, b) | Bin(_, a, b) => 1 + a.node_count() + b.node_count(),
             Mix(a, b, t) => 1 + a.node_count() + b.node_count() + t.node_count(),
@@ -2015,7 +2028,7 @@ impl Expr {
         use Expr::*;
         let k = |e: &Kid| e.constant();
         let constant_children = match &self {
-            K(_) | P(_) | H(_) | Vel(_) | Letter(_) | Payload => return self,
+            K(_) | P(_) | H(_) | Vel(_) | Target(_) | Letter(_) | Payload => return self,
             Abs(a) | Floor(a) | Sin(a) | Cos(a) | Ceil(a) | Not(a) | Smoothstep(_, _, a) | Un(_, a) => k(a).is_some(),
             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b) | Max(a, b) | Gt(a, b) | And(a, b) | Or(a, b) | Bin(_, a, b) => k(a).is_some() && k(b).is_some(),
             Mix(a, b, t) => k(a).is_some() && k(b).is_some() && k(t).is_some(),
@@ -2049,7 +2062,7 @@ impl Expr {
         let b = |e: &Kid| Kid::new(e.with_payload(v));
         match self {
             Payload => K(v),
-            K(_) | P(_) | H(_) | Vel(_) | Letter(_) => self.clone(),
+            K(_) | P(_) | H(_) | Vel(_) | Target(_) | Letter(_) => self.clone(),
             Add(a, c) => Add(b(a), b(c)),
             Sub(a, c) => Sub(b(a), b(c)),
             Mul(a, c) => Mul(b(a), b(c)),
@@ -2137,6 +2150,10 @@ impl PropId {
     }
     pub fn vel(self) -> Expr {
         Expr::Vel(self)
+    }
+    /// Where it is heading: the value it was last sent to.
+    pub fn target(self) -> Expr {
+        Expr::Target(self)
     }
 }
 impl FactId {
@@ -2753,7 +2770,7 @@ impl Style {
         fn expr(e: &Expr, out: &mut Vec<u64>) -> Option<()> {
             match e {
                 // A leaf is its own word: nothing is made for it.
-                Expr::K(_) | Expr::P(_) | Expr::H(_) | Expr::Vel(_) | Expr::Letter(_) | Expr::Payload => out.push(Kid::new(e.clone()).0.get() as u64),
+                Expr::K(_) | Expr::P(_) | Expr::H(_) | Expr::Vel(_) | Expr::Target(_) | Expr::Letter(_) | Expr::Payload => out.push(Kid::new(e.clone()).0.get() as u64),
                 _ => {
                     let k = NodeKey::of(e)?;
                     out.extend([8 * (k.kind as u64), k.op as u64, k.numbers]);
@@ -5770,6 +5787,7 @@ mod sizes {
         assert!(matches!(Kid::new(Expr::P(PropId(u32::MAX))).get(), KidRef::Leaf(Expr::P(PropId(u32::MAX)))));
         assert!(matches!(Kid::new(Expr::H(FactId(7))).get(), KidRef::Leaf(Expr::H(FactId(7)))));
         assert!(matches!(Kid::new(Expr::Vel(PropId(3))).get(), KidRef::Leaf(Expr::Vel(PropId(3)))));
+        assert!(matches!(Kid::new(Expr::Target(PropId(u32::MAX))).get(), KidRef::Leaf(Expr::Target(PropId(u32::MAX)))));
         assert!(matches!(Kid::new(Expr::Letter(1)).get(), KidRef::Leaf(Expr::Letter(1))));
         assert!(matches!(Kid::new(Expr::Payload).get(), KidRef::Leaf(Expr::Payload)));
         // A tree: the same value, cloned, taken out, with its payload, as a box always gave.
@@ -5786,6 +5804,35 @@ mod sizes {
         assert_eq!(k2.with_payload(4.0).eval(c).to_bits(), e.with_payload(4.0).eval(c).to_bits());
         assert_eq!(k2.into_expr().eval(c).to_bits(), want.to_bits());
         assert_eq!(format!("{:?}", Kid::new(Expr::K(2.0))), format!("{:?}", Expr::K(2.0)));
+    }
+
+    /// `target(x)` is where a property heads while it moves, and what it is at rest; it is noted as
+    /// read, follows the property when that is another, and is not taken for its value or its speed.
+    #[test]
+    fn a_target_is_where_a_property_heads() {
+        use super::{Animated, Ctx, Expr, Kid, PropId, Seen};
+        let p = PropId(1);
+        let mut props = [Animated::at(5.0, super::Spring::at(0.4)), Animated::at(2.0, super::Spring::at(0.4))];
+        let on = |props: &[Animated]| (p.target() - 100.0).eval(Ctx { props, facts: &[], seen: None });
+        assert_eq!(on(&props), -98.0);
+        props[1].target = 1000.0;
+        assert_eq!(on(&props), 900.0);
+        assert_eq!(p.e().eval(Ctx { props: &props, facts: &[], seen: None }), 2.0);
+        let mut seen = Seen::default();
+        seen.reset(0, 2);
+        p.target().eval(Ctx { props: &props, facts: &[], seen: Some(&seen) });
+        let (mut facts, mut read) = (Vec::new(), Vec::new());
+        seen.take(&mut facts, &mut read);
+        assert_eq!((facts.len(), &read[..]), (0, &[1][..]));
+        let (mut read, mut facts) = (Vec::new(), Vec::new());
+        (p.target() * 2.0).inputs(&mut read, &mut facts);
+        assert_eq!(read, [1]);
+        let other = (p.target() + 1.0).with_props(&|q| (q == p).then_some(PropId(0))).unwrap();
+        assert!(other.same(&(PropId(0).target() + 1.0)));
+        assert!(!p.target().same(&p.e()) && !p.target().same(&p.vel()) && p.target().same(&p.target()));
+        let words = |e: Expr| { let mut w = Vec::new(); assert!(e.identity(&mut w)); w };
+        assert_ne!(words(p.target()), words(p.vel()));
+        assert_ne!(words(Expr::Abs(Kid::new(p.target()))), words(Expr::Abs(Kid::new(p.e()))));
     }
 }
 

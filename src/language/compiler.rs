@@ -3439,10 +3439,10 @@ impl<'a> Compiler<'a> {
             return c.error(format!("I don\'t know the function '{name}': there are {}.{hint}", vocab::FUNCTIONS.join(", ")));
         }
         let (l, col) = c.tokens.get(c.i.saturating_sub(2)).map_or(c.end, |x| (x.line, x.col));
-        if name == "vel" {
+        if name == "vel" || name == "target" {
             let p = self.prop(c)?;
             c.expect_sym(")")?;
-            return Ok(p.vel());
+            return Ok(if name == "vel" { p.vel() } else { p.target() });
         }
         let mut a = Vec::new();
         let first = c.i;

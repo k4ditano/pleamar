@@ -3,20 +3,20 @@
 **What this note is.** The complete, exact description of what the language accepts. [The language — the guide](09-language-v0.md) is the guide —read straight through, with the reason behind each thing—; this is where a doubt gets looked up. It comes from the compiler (`src/language/`), not from memory, and **it cannot fall behind without `./run-tests.sh` saying so**: its whole examples compile, and its vocabulary (§17) is compared against the one the compiler consults.
 
 ```sh
-pleamar --version                  # pleamar 0.9.0-exp.19 · language 0.17
+pleamar --version                  # pleamar 0.9.0-exp.19 · language 0.18
 pleamar --check scene.plm      # reads it, with whatever it imports; says whether it is fine, exits
 ./run-tests.sh                        # tests/*.plm, examples/*.plm and the examples in this note
 ```
 
 ## 1. Version
 
-The language has a number of its own, apart from the program's: **0.17**. The first changes when something already written stops being valid; the second, when something is added. A file can say which one it needs, on its first line:
+The language has a number of its own, apart from the program's: **0.18**. The first changes when something already written stops being valid; the second, when something is added. A file can say which one it needs, on its first line:
 
 ```
 language 0.1
 ```
 
-If it asks for a different first number, or a second one higher than the program understands, it is an error on load —`this file asks for language 0.99, and this pleamar understands 0.17`— and not a half-built scene. A file that asks for 0.1 is still read by 0.17: what 0.2 added —a group's own `shader:`, workspaces, `pick`, `import … as`, `drag.over`— and what 0.3 added —what a zone tells an agent: `label:`, `agent:`, `role:`, `value:`, `checked:`, `selected:`—, what 0.4 added —a sheet of pictures' `cell:` and `pixels` for pixel art—, and what 0.5 added —a list that sticks to its end (`stick: end`), a child placed on its own across its layout (`place:`), a text as wide as what it says (`tight: true`), a `lines:` that changes, `motion.reduced` and `color.scheme`, a `launch` with holes, a `text` chosen with `if`, and `hover`/`away` over several zones—, and what 0.6 added —a quote inside a text (`\"`), a block opened on the line after its header, and a `let` that is a colour chosen with `pick` or `if`—, what 0.7 added —a terminal drawn by the scene (`terminal`, §10.4)—, what 0.8 added —a window put aside, on no workspace (`send win(k) aside`)—, what 0.9 added —a zone that yields to what is below it (`yields: true`)—, what 0.10 added —the programs' widgets drawn by the scene (`windows … desk N`)—, what 0.11 added —installed libraries, `import "lib:name/file" version "1.2"` (§5.1)—, what 0.12 added —a window with a frame of its own that minimizes, maximizes and restores itself and knows it (`minimize self`, `self.maximized`, §10.5) and `on double`—, what 0.13 added —a surface drawn bigger or smaller, letters and all (`zoom:`)—, what 0.14 added —a group walked by its letters (`hints`, §13.1)—, and what 0.15 added —a live picture declared as one, `image cam = stream "cam"`, with what the scene reads of it (`stream.cam.live`…), and `hosts:` in `permissions`—, what 0.16 added —a picture the logic draws pixel by pixel (`image … = canvas`) and a group drawn as pixel art in its own coordinates (`pixel:`, §8.2)—, and what 0.17 added —rounded corners drawn as a pixel staircase (`steps:`) and a block caret in an input (`caret: block`), §8.2— it simply does not use. Without that line, it is read with whatever is there. While the first is 0, nothing is promised: this is a language still being made.
+If it asks for a different first number, or a second one higher than the program understands, it is an error on load —`this file asks for language 0.99, and this pleamar understands 0.18`— and not a half-built scene. A file that asks for 0.1 is still read by 0.18: what 0.2 added —a group's own `shader:`, workspaces, `pick`, `import … as`, `drag.over`— and what 0.3 added —what a zone tells an agent: `label:`, `agent:`, `role:`, `value:`, `checked:`, `selected:`—, what 0.4 added —a sheet of pictures' `cell:` and `pixels` for pixel art—, and what 0.5 added —a list that sticks to its end (`stick: end`), a child placed on its own across its layout (`place:`), a text as wide as what it says (`tight: true`), a `lines:` that changes, `motion.reduced` and `color.scheme`, a `launch` with holes, a `text` chosen with `if`, and `hover`/`away` over several zones—, and what 0.6 added —a quote inside a text (`\"`), a block opened on the line after its header, and a `let` that is a colour chosen with `pick` or `if`—, what 0.7 added —a terminal drawn by the scene (`terminal`, §10.4)—, what 0.8 added —a window put aside, on no workspace (`send win(k) aside`)—, what 0.9 added —a zone that yields to what is below it (`yields: true`)—, what 0.10 added —the programs' widgets drawn by the scene (`windows … desk N`)—, what 0.11 added —installed libraries, `import "lib:name/file" version "1.2"` (§5.1)—, what 0.12 added —a window with a frame of its own that minimizes, maximizes and restores itself and knows it (`minimize self`, `self.maximized`, §10.5) and `on double`—, what 0.13 added —a surface drawn bigger or smaller, letters and all (`zoom:`)—, what 0.14 added —a group walked by its letters (`hints`, §13.1)—, and what 0.15 added —a live picture declared as one, `image cam = stream "cam"`, with what the scene reads of it (`stream.cam.live`…), and `hosts:` in `permissions`—, what 0.16 added —a picture the logic draws pixel by pixel (`image … = canvas`) and a group drawn as pixel art in its own coordinates (`pixel:`, §8.2)—, what 0.17 added —rounded corners drawn as a pixel staircase (`steps:`) and a block caret in an input (`caret: block`), §8.2—, and what 0.18 added —where a property is heading, `target(prop)`— it simply does not use. Without that line, it is read with whatever is there. While the first is 0, nothing is promised: this is a language still being made.
 
 ## 2. What it guarantees
 
@@ -762,6 +762,7 @@ From weakest to strongest: `or` · `and` · `not` · `< > <= >= == !=` (they do 
 | `mix(a, b, t)` | between a and b. Also between two colors |
 | `if(cond, a, b)` | a if the condition holds, b if not: only that side is evaluated. With a spring as the condition (`if(hot, a, b)`), it goes between the two, like `mix(b, a, hot)`. Also with two colors: `if(urgent, amber, mint)` |
 | `vel(prop)` | the velocity of a spring, which only the renderer knows |
+| `target(prop)` | where a property is **heading**: the value it was last sent to. By its name alone (`x`) a property is where it is now, halfway while it moves; at rest the two are the same. It is what a rule that adds to a property wants (§13, *One more step while it still moves*) |
 | `sqrt(x)` `pow(a, b)` `exp(x)` `log(x)` | square root (of 0 or more), power, e to the x, natural logarithm. A power that would not be a number (`pow(-8, 0.5)`) is 0 |
 | `tan(deg)` `atan2(y, x)` | tangent, and the angle of the point (x, y): **in degrees**, like `sin` and `cos`. `atan2(pointer.y - cy, pointer.x - cx)` is where the mouse is, seen from (cx, cy) |
 | `length(x, y)` | how long the vector (x, y) is: `length(pointer.x - cx, pointer.y - cy)` is how far the mouse is |
@@ -2457,6 +2458,29 @@ The zone's centre follows its current layout and transforms. The effect does
 not fire its `on press` rules. The logic can report the state as usual, or a
 shortcut can say `pleamar --say ripple "fact selected true"`.
 
+**One more step while it still moves: `target(x)`.** In a rule, a property's name is
+where it is *now*. A wheel notch that arrives while `x` is still on its way adds its
+step to a place halfway, so a small notch after a long move brings the goal closer
+instead of further, and the movement brakes. Add the step to where it was heading:
+
+```plm
+language 0.18
+scene Carousel {
+    surface { size: 600, 200 }
+    prop x = 0 ~350ms
+    zone box strip { from: 0, 0; size: 600, 200 }
+    on scroll strip { x: clamp(target(x) - wheel * 100, 0, 1000) }
+    repeat k in 0..10 {
+        box { from: 20 + k * 160 - x, 40; size: 140, 120; corner: 16; color: #3060c0 }
+    }
+}
+```
+
+`target(x)` goes wherever a number does, on a property only: a `let` and a fact have
+nowhere to head. At rest it is `x`; a change written with `after 70ms` counts from the
+moment it leaves. What is drawn, a `let` or a `follow` that reads it sees a new
+destination one frame later at most, as the movement begins.
+
 ### 13.1. Walking the zones: `hints`
 
 **A panel, by its letters.** `hints walk { keys: "asdfghjkl" }` is written inside
@@ -2691,7 +2715,7 @@ scene Reference3 {
 This is the output of `pleamar --grammar`, copied. It is not a second list: these are the same tables (`src/language/vocabulary.rs`) the compiler consults to accept or reject a word. `./run-tests.sh` compares this block with what the program prints —if somebody adds a word and does not write it down here, it fails— and it also checks that **every word appears in some test**.
 
 ```vocabulary
-language: 0.17
+language: 0.18
 statements: surface permissions model service spring prop pose fact event text image figure font shader blur lens particles measure let zone body ellipse box arc line path input clip group popup component children repeat for row column grid pages space between layer on every blink wave spin follow look gesture posture translations windows window terminal hints live mount share
 library: share let spring component permissions fact text model service event image figure font shader prop pose gesture posture layer translations
 mounts: value
@@ -2720,7 +2744,7 @@ properties.popup: at size open keyboard parent
 properties.children: move
 properties.grid: at columns gap width row show opacity
 properties.layout: at anchor gap padding align fill border glass lens shine refraction dispersion dome ripple frost smoke milk tint vivid mirror highlight corner steps show opacity cursor view step stick keep inertia content wrap size grow place
-functions: min max abs floor ceil sin cos clamp smooth mix if vel sqrt pow fract mod sign round exp log tan atan2 length noise random pick rgb
+functions: min max abs floor ceil sin cos clamp smooth mix if vel target sqrt pow fract mod sign round exp log tan atan2 length noise random pick rgb
 text_functions: upper lower
 triggers: press double release scroll pinch drag hold enter leave hover away idle key keyup submit focus blur drop carry change still
 effects: toggle emit impulse ripple play focus blur close promote fullscreen minimize maximize restore float tile launch send swap workspace pick dock accept quit
